@@ -24,7 +24,11 @@ cmake -S "$sdl" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_STATIC=OFF \
     -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=OFF \
     -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF \
-    -DSDL_ALSA=OFF -DSDL_PIPEWIRE=OFF -DSDL_PULSEAUDIO=OFF -DSDL_JACK=OFF -DSDL_SNDIO=OFF \
+    -DSDL_ALSA=OFF -DSDL_PIPEWIRE=OFF -DSDL_PULSEAUDIO=ON -DSDL_PULSEAUDIO_SHARED=ON -DSDL_JACK=OFF -DSDL_SNDIO=OFF \
     -DSDL_LIBUDEV=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_GPU_OPENXR=ON
+if ! grep -q '^#define SDL_AUDIO_DRIVER_PULSEAUDIO_DYNAMIC "libpulse.so.0"' "$build/include-config-release/build_config/SDL_build_config.h"; then
+    printf 'An ARM64 libpulse development prefix is required in PKG_CONFIG_PATH.\n' >&2
+    exit 1
+fi
 cmake --build "$build" --parallel 8
 cmake --install "$build" --prefix "$prefix"
