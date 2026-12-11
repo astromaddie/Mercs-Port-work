@@ -513,6 +513,13 @@ float dos_polygon_level(vec3 normal, bool has_normal, float C) {
   }
   return dos_dnib(clamp(floor(floor(C / 2.0) * light / 1088.0), 0.0, 15.0), v_dnib);
 }
+void dos_ground() {
+  float sh = clamp(floor(v_color.g * glFragCoord.w + dos_level_dither() + 0.00001), 0.0, 15.0);
+  if (u_dos_texture_linear != 0) { o_color = vec4(dos_texture_filtered(v_uv, sh, false).rgb, 1.0); return; }
+  float tx = floor(texture(u_tex, v_uv).r * 255.0 + 0.5);
+  float idx = floor(texture(u_dos_tab, vec2((tx + 0.5) / 256.0, (sh + 0.5) / 17.0)).r * 255.0 + 0.5);
+  o_color = vec4(dos_colour(dos_shadow_index(idx)), 1.0);
+}
 #endif
 void dos_horizon() {
   // The DOS haze polygon walks integer screen coordinates and includes
@@ -544,9 +551,14 @@ void dos_horizon() {
   }
   o_color = vec4(dos_colour(idx), 1.0); return;
 }
+#ifdef XR_DOS_GROUND
+layout(early_fragment_tests) in;
+#endif
 void main() {
   glFragCoord = vec4(gl_FragCoord.x, u_fbh - gl_FragCoord.y, gl_FragCoord.zw);
-#ifdef XR_DOS_HORIZON
+#if defined(XR_DOS_GROUND)
+  dos_ground();
+#elif defined(XR_DOS_HORIZON)
   if (u_horizon != 0) { dos_horizon(); return; }
 #else
   if (u_dos != 0 && v_pit > 0 && -v_viewpos.z < 8.0) discard;
@@ -579,10 +591,7 @@ void main() {
       if (t.a < 0.5) discard;
       o_color = vec4(t.rgb, 1.0); return;
     }
-    if (kind == 5) { float sh = clamp(floor(v_color.g * glFragCoord.w + dos_level_dither() + 0.00001), 0.0, 15.0);   /* (the light pass's dither) */
-      if (u_dos_texture_linear != 0) { o_color = vec4(dos_texture_filtered(v_uv, sh, false).rgb, 1.0); return; }
-      float tx = floor(texture(u_tex, v_uv).r * 255.0 + 0.5);
-      float idx = floor(texture(u_dos_tab, vec2((tx + 0.5) / 256.0, (sh + 0.5) / 17.0)).r * 255.0 + 0.5); o_color = vec4(dos_colour(dos_shadow_index(idx)), 1.0); return; }
+    if (kind == 5) { dos_ground(); return; }
     float nl = length(v_normal);
     vec3 nf = nl > 0.0 ? -v_normal / nl : vec3(0.0);
     if (kind != 0 && kind != 4 && ((v_pstart & 0x40000000) != 0 ? (v_pstart & 0x20000000) != 0 : nl > 0.0 && dot(v_viewpos, mat3(u_view) * nf) >= 0.0)) discard;   /* (the vertex stage's 0x4d3c9 when it found the polygon's first corner) */

@@ -30,7 +30,7 @@
 #define MAXT 4   /* texture units */
 #ifdef MERCS_OPENXR
 #include "rb_xr_shaders.h"
-enum { XR_VS = RB_SH_COUNT, XR_FS, XR_NEAREST_FS, XR_HORIZON_FS, SHADER_COUNT };
+enum { XR_VS = RB_SH_COUNT, XR_FS, XR_NEAREST_FS, XR_GROUND_FS, XR_HORIZON_FS, SHADER_COUNT };
 #else
 enum { SHADER_COUNT = RB_SH_COUNT };
 #endif
@@ -162,6 +162,7 @@ static const int PROG_VS[RB_PROG_COUNT + 1] = {
 #ifdef MERCS_OPENXR
     [RB_PROG_WORLD_DOS_XR] = XR_VS,
     [RB_PROG_WORLD_DOS_XR_NEAREST] = XR_VS,
+    [RB_PROG_WORLD_DOS_XR_GROUND] = XR_VS,
     [RB_PROG_WORLD_XR_HORIZON] = RB_SH_WORLD_VS,
 #endif
 };
@@ -171,6 +172,7 @@ static const int PROG_FS[RB_PROG_COUNT + 1] = {
 #ifdef MERCS_OPENXR
     [RB_PROG_WORLD_DOS_XR] = XR_FS,
     [RB_PROG_WORLD_DOS_XR_NEAREST] = XR_NEAREST_FS,
+    [RB_PROG_WORLD_DOS_XR_GROUND] = XR_GROUND_FS,
     [RB_PROG_WORLD_XR_HORIZON] = XR_HORIZON_FS,
 #endif
 };

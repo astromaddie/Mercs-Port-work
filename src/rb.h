@@ -46,7 +46,7 @@ enum { RB_LESS, RB_LEQUAL };
  * PARTICLE binding 0: clip-position4, colour3; no uniforms or textures. */
 enum { RB_PROG_WORLD, RB_PROG_WORLD_DOS, RB_PROG_HUD, RB_PROG_PARTICLE,
 #ifdef MERCS_OPENXR
-       RB_PROG_WORLD_DOS_XR, RB_PROG_WORLD_DOS_XR_NEAREST, RB_PROG_WORLD_XR_HORIZON,
+       RB_PROG_WORLD_DOS_XR, RB_PROG_WORLD_DOS_XR_NEAREST, RB_PROG_WORLD_DOS_XR_GROUND, RB_PROG_WORLD_XR_HORIZON,
 #endif
        RB_PROG_COUNT };
 /* the GPU backends (mw2port.cfg gpu=): AUTO = the platform's first (Windows Direct3D 12, then Vulkan) */

@@ -145,6 +145,7 @@ def generate_xr_vulkan(args):
             ('world_dos_xr_vs', 'vert', dos_xr),
             ('world_dos_xr_fs', 'frag', dos_xr),
             ('world_dos_xr_nearest_fs', 'frag', [*dos_xr, '-DXR_DOS_NEAREST=1']),
+            ('world_dos_xr_ground_fs', 'frag', [*dos_xr, '-DXR_DOS_NEAREST=1', '-DXR_DOS_GROUND=1']),
             ('world_xr_horizon_fs', 'frag', ['-DDOS_LOOK=0', '-DXR_DOS_HORIZON=1']),
         ]
         for name, stage, defines in variants:

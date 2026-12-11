@@ -2972,7 +2972,12 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
             rb_depth_func(RB_LEQUAL);
             if (r->dos) rb_depth_write(0);
             r->D.u_shadow = shadow;
-            glr_draw_arrays(r, 0, n);
+#ifdef MERCS_OPENXR
+            if (vr && r->dos && !r->F.u_dos_texture_linear)
+                glr_draw_program(r, RB_PROG_WORLD_DOS_XR_GROUND, 0, n, 1);
+            else
+#endif
+                glr_draw_arrays(r, 0, n);
             r->D.u_shadow = 0;
             if (r->dos) rb_depth_write(1);
             rb_depth_func(RB_LESS);
