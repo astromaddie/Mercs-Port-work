@@ -28,6 +28,13 @@
 
 #define MAXV 3   /* vertex bindings */
 #define MAXT 4   /* texture units */
+#ifdef MERCS_OPENXR
+#include "rb_xr_shaders.h"
+enum { XR_VS = RB_SH_COUNT, XR_FS, SHADER_COUNT };
+#else
+enum { SHADER_COUNT = RB_SH_COUNT };
+#endif
+
 #define PROG_CLEAR RB_PROG_COUNT   /* the internal clear program (a partial glClear) */
 #define COLOR_FMT SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
 
@@ -89,7 +96,7 @@ static int g_backend;
 static SDL_GPUShaderFormat g_fmt;
 static char g_devname[256];
 static SDL_GPUTextureFormat g_depth_fmt = SDL_GPU_TEXTUREFORMAT_INVALID;
-static SDL_GPUShader *g_sh[RB_SH_COUNT];
+static SDL_GPUShader *g_sh[SHADER_COUNT];
 static int g_probe;   /* rb_init's trial of a backend: a shader or pipeline that fails returns NULL instead of ending */
 static rtex *g_tex;
 static int g_ntex, g_captex;
@@ -149,10 +156,22 @@ static struct {
     int uvalid[2];
 } S;
 
-static const int PROG_VS[RB_PROG_COUNT + 1] = {RB_SH_WORLD_VS, RB_SH_WORLD_DOS_VS, RB_SH_HUD_VS, RB_SH_PALETTE_PARTICLE_VS, RB_SH_CLEAR_VS};
-static const int PROG_FS[RB_PROG_COUNT + 1] = {RB_SH_WORLD_FS, RB_SH_WORLD_DOS_FS, RB_SH_HUD_FS, RB_SH_PALETTE_PARTICLE_FS, RB_SH_CLEAR_FS};
-static const int PROG_NV[RB_PROG_COUNT + 1] = {0, 0, 1, 1, 0};
-static const uint32_t PROG_STRIDE[RB_PROG_COUNT + 1][MAXV] = {{0, 0, 0}, {0, 0, 0}, {16, 0, 0}, {28, 0, 0}, {0, 0, 0}};
+static const int PROG_VS[RB_PROG_COUNT + 1] = {
+    [RB_PROG_WORLD] = RB_SH_WORLD_VS, [RB_PROG_WORLD_DOS] = RB_SH_WORLD_DOS_VS, [RB_PROG_HUD] = RB_SH_HUD_VS,
+    [RB_PROG_PARTICLE] = RB_SH_PALETTE_PARTICLE_VS, [PROG_CLEAR] = RB_SH_CLEAR_VS,
+#ifdef MERCS_OPENXR
+    [RB_PROG_WORLD_DOS_XR] = XR_VS,
+#endif
+};
+static const int PROG_FS[RB_PROG_COUNT + 1] = {
+    [RB_PROG_WORLD] = RB_SH_WORLD_FS, [RB_PROG_WORLD_DOS] = RB_SH_WORLD_DOS_FS, [RB_PROG_HUD] = RB_SH_HUD_FS,
+    [RB_PROG_PARTICLE] = RB_SH_PALETTE_PARTICLE_FS, [PROG_CLEAR] = RB_SH_CLEAR_FS,
+#ifdef MERCS_OPENXR
+    [RB_PROG_WORLD_DOS_XR] = XR_FS,
+#endif
+};
+static const int PROG_NV[RB_PROG_COUNT + 1] = {[RB_PROG_HUD] = 1, [RB_PROG_PARTICLE] = 1};
+static const uint32_t PROG_STRIDE[RB_PROG_COUNT + 1][MAXV] = {[RB_PROG_HUD] = {16}, [RB_PROG_PARTICLE] = {28}};
 
 /* ---- small helpers */
 static void *grow(void *p, int *cap, int need, size_t elem)
@@ -287,7 +306,7 @@ static int probe_programs(void)
     char error[256];
     SDL_strlcpy(error, SDL_GetError(), sizeof error);
     for (k = 0; k < g_npipes; k++) if (g_pipes[k].p) SDL_ReleaseGPUGraphicsPipeline(g_dev, g_pipes[k].p);
-    for (k = 0; k < RB_SH_COUNT; k++) if (g_sh[k]) SDL_ReleaseGPUShader(g_dev, g_sh[k]);
+    for (k = 0; k < SHADER_COUNT; k++) if (g_sh[k]) SDL_ReleaseGPUShader(g_dev, g_sh[k]);
     g_npipes = 0;
     memset(g_sh, 0, sizeof g_sh);
     SDL_SetError("%s", error);
@@ -426,7 +445,7 @@ void rb_quit(void)
     for (k = 1; k < g_nbuf; k++) if (g_buf[k].live) release_now(1, g_buf[k].b);
     for (k = 0; k < g_npipes; k++) SDL_ReleaseGPUGraphicsPipeline(g_dev, g_pipes[k].p);
     for (k = 0; k < g_nsamps; k++) SDL_ReleaseGPUSampler(g_dev, g_samps[k].s);
-    for (k = 0; k < RB_SH_COUNT; k++) if (g_sh[k]) SDL_ReleaseGPUShader(g_dev, g_sh[k]);
+    for (k = 0; k < SHADER_COUNT; k++) if (g_sh[k]) SDL_ReleaseGPUShader(g_dev, g_sh[k]);
     release_now(1, g_zero); release_now(1, g_stream);
     if (g_xfer) SDL_ReleaseGPUTransferBuffer(g_dev, g_xfer);
     if (g_down) SDL_ReleaseGPUTransferBuffer(g_dev, g_down);
@@ -452,9 +471,17 @@ void rb_quit(void)
 }
 
 /* ---- shaders, pipelines, samplers */
+static const rb_shader_blob *shader_blob(int i)
+{
+#ifdef MERCS_OPENXR
+    if (i >= RB_SH_COUNT) return &rb_xr_shader_blobs[i - RB_SH_COUNT];
+#endif
+    return &rb_shader_blobs[i];
+}
+
 static SDL_GPUShader *shader(int i)
 {
-    const rb_shader_blob *b = &rb_shader_blobs[i];
+    const rb_shader_blob *b = shader_blob(i);
     SDL_GPUShaderCreateInfo ci;
     if (g_sh[i]) return g_sh[i];
     memset(&ci, 0, sizeof ci);
@@ -555,7 +582,7 @@ static SDL_GPUGraphicsPipeline *pipeline(int prog, int has_depth, int samples, i
     e->slope = bias ? S.slope : 0; e->units = bias ? S.units : 0; e->cmask = cmask & 15; e->samples = samples; e->dfmt = dfmt; e->cfmt = cfmt;
     if (g_probe && g_startup_log) {
         char stage[128];
-        SDL_snprintf(stage, sizeof stage, "compiling the %s graphics pipeline", rb_shader_blobs[PROG_FS[prog]].name);
+        SDL_snprintf(stage, sizeof stage, "compiling the %s graphics pipeline", shader_blob(PROG_FS[prog])->name);
         startup_stage(g_backend, stage);
     }
     e->p = SDL_CreateGPUGraphicsPipeline(g_dev, &pi);
@@ -992,11 +1019,11 @@ void rb_draw(int first, int count)
         else if (B(S.vb[k]) && g_buf[S.vb[k]].b) { c->vb[k] = g_buf[S.vb[k]].b; c->voff[k] = (uint32_t)S.voff[k] + at; g_buf[S.vb[k]].used = g_serial; }
         else { c->vb[k] = zero_buffer(at + (uint32_t)count * st); c->voff[k] = at; }
     }
-    if (rb_shader_blobs[PROG_VS[prog]].storage_buffers || rb_shader_blobs[PROG_FS[prog]].storage_buffers) {
+    if (shader_blob(PROG_VS[prog])->storage_buffers || shader_blob(PROG_FS[prog])->storage_buffers) {
         if (B(S.sb) && g_buf[S.sb].b) { c->sb = g_buf[S.sb].b; g_buf[S.sb].used = g_serial; }
         else c->sb = zero_buffer(16);
     }
-    c->nt = (uint8_t)rb_shader_blobs[PROG_FS[prog]].samplers;
+    c->nt = (uint8_t)shader_blob(PROG_FS[prog])->samplers;
     for (k = 0; k < c->nt; k++) {
         rtex *x = T(S.tex[k]);
         if (!x || !x->t) {   /* nothing bound: a 1 x 1 white texture (GL: an incomplete texture reads black - never relied on) */
@@ -1007,9 +1034,9 @@ void rb_draw(int first, int count)
         c->tx[k] = x->t; c->sm[k] = sampler(x);
         x->used = g_serial;
     }
-    c->nu = (uint8_t)rb_shader_blobs[PROG_FS[prog]].uniform_buffers;
-    if (rb_shader_blobs[PROG_VS[prog]].uniform_buffers > c->nu)
-        c->nu = (uint8_t)rb_shader_blobs[PROG_VS[prog]].uniform_buffers;
+    c->nu = (uint8_t)shader_blob(PROG_FS[prog])->uniform_buffers;
+    if (shader_blob(PROG_VS[prog])->uniform_buffers > c->nu)
+        c->nu = (uint8_t)shader_blob(PROG_VS[prog])->uniform_buffers;
     for (k = 0; k < c->nu; k++) { c->uoff[k] = S.uoff[k]; c->ulen[k] = S.ulen[k]; }
     t = cur_target();
     {   /* (the viewport unclamped: GL maps the whole rectangle, the target clips) */
@@ -1214,14 +1241,14 @@ static void exec_list(SDL_GPUCommandBuffer *cb)
             for (k = 0; k < c->nv; k++) { vb[k].buffer = c->vstream[k] ? g_stream : c->vb[k]; vb[k].offset = c->voff[k]; }
             if (c->nv) SDL_BindGPUVertexBuffers(P, 0, vb, c->nv);
             if (c->sb) {
-                if (rb_shader_blobs[PROG_VS[c->prog]].storage_buffers) SDL_BindGPUVertexStorageBuffers(P, 0, &c->sb, 1);
-                if (rb_shader_blobs[PROG_FS[c->prog]].storage_buffers) SDL_BindGPUFragmentStorageBuffers(P, 0, &c->sb, 1);
+                if (shader_blob(PROG_VS[c->prog])->storage_buffers) SDL_BindGPUVertexStorageBuffers(P, 0, &c->sb, 1);
+                if (shader_blob(PROG_FS[c->prog])->storage_buffers) SDL_BindGPUFragmentStorageBuffers(P, 0, &c->sb, 1);
             }
             for (k = 0; k < c->nt; k++) { ts[k].texture = c->tx[k]; ts[k].sampler = c->sm[k]; }
             if (c->nt) SDL_BindGPUFragmentSamplers(P, 0, ts, c->nt);
             for (k = 0; k < c->nu; k++) {
-                if (k < rb_shader_blobs[PROG_VS[c->prog]].uniform_buffers && g_pushed[0][k] != c->uoff[k] + 1) { SDL_PushGPUVertexUniformData(cb, (Uint32)k, g_un + c->uoff[k], c->ulen[k]); g_pushed[0][k] = c->uoff[k] + 1; }
-                if (k < rb_shader_blobs[PROG_FS[c->prog]].uniform_buffers && g_pushed[1][k] != c->uoff[k] + 1) { SDL_PushGPUFragmentUniformData(cb, (Uint32)k, g_un + c->uoff[k], c->ulen[k]); g_pushed[1][k] = c->uoff[k] + 1; }
+                if (k < shader_blob(PROG_VS[c->prog])->uniform_buffers && g_pushed[0][k] != c->uoff[k] + 1) { SDL_PushGPUVertexUniformData(cb, (Uint32)k, g_un + c->uoff[k], c->ulen[k]); g_pushed[0][k] = c->uoff[k] + 1; }
+                if (k < shader_blob(PROG_FS[c->prog])->uniform_buffers && g_pushed[1][k] != c->uoff[k] + 1) { SDL_PushGPUFragmentUniformData(cb, (Uint32)k, g_un + c->uoff[k], c->ulen[k]); g_pushed[1][k] = c->uoff[k] + 1; }
             }
             SDL_DrawGPUPrimitives(P, c->count, 1, 0, 0);
             break;

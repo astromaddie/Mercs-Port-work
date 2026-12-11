@@ -1,3 +1,7 @@
+#ifndef DOS_XR
+#define DOS_XR 0
+#endif
+
 // world_common.glsl - the world renderer's (src/glr.c) resource layout, shared by world.vert and world.frag.
 //
 // SDL_GPU's binding model (SDL_gpu.h, SDL_CreateGPUShader): SPIR-V vertex set 0 = storage buffers (no textures), set 1 =

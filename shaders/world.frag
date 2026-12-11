@@ -430,7 +430,7 @@ vec3 dos_gouraud(float lev, float ramp) {
   float cmin = -1e9, cmax = 1e9;
   int k = int(px), r = int(py);
   uint val = 0u; bool exact = false;
-  if (u_dos == 1 && v_texsel > 0) {
+  if (DOS_XR == 0 && u_dos == 1 && v_texsel > 0) {
     int s = v_texsel - 1, n = dos_fan_count(s), m = 0, corner = s;
     vec4 first_clip = dos_gclip(s), a = first_clip;
     float first_level = dos_gshade(s, g, ramp), ca = first_level;
@@ -603,7 +603,7 @@ void main() {
     /* the vertices' levels across the polygon (0x4f6c8), in screen space. The light pass after the texel spans (MW2.EXE
      * 0x7bd2c, 0x7deb4) steps a 16.16 level from the left edge to the right and reads its integer part (truncated, with
      * the dither) */
-    float tl = u_dos == 1 && (v_ticm == 4 || u_dos_texture_linear == 0) ? dos_tex_level() : -1.0;
+    float tl = DOS_XR == 0 && u_dos == 1 && (v_ticm == 4 || u_dos_texture_linear == 0) ? dos_tex_level() : -1.0;
     if (kind == 4) {
       vec4 tb = dos_tfetch();
       if (tb.a < 0.5) discard;

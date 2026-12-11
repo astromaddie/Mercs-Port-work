@@ -116,7 +116,7 @@ VertexOut world_vertex(int vertex_id) {
     }
   }
 #if DOS_LOOK
-  if (u_dos == 1 && u_satellite == 0 && (int(a_color.r + 0.5) == 3 || int(a_color.r + 0.5) <= 1) && a_texsel > 0.5 && e < 256) {   /* (Gouraud and flat, kinds 3, 0 and 1: their fills walk alike - 0x6e703, 0x6da0c; not the satellite map: it paints flat map colours, no walk to trim the growth) */
+  if (DOS_XR == 0 && u_dos == 1 && u_satellite == 0 && (int(a_color.r + 0.5) == 3 || int(a_color.r + 0.5) <= 1) && a_texsel > 0.5 && e < 256) {   /* (Gouraud and flat, kinds 3, 0 and 1: their fills walk alike - 0x6e703, 0x6da0c; not the satellite map: it paints flat map colours, no walk to trim the growth) */
     int s = int(a_texsel + 0.5) - 1, rel = vertex_id - s, t = rel / 3, cn = rel - 3 * t;
     vec2 Q[18]; int n = 0; bool ok = true; vec2 h = 0.5 * u_vp;
     for (int k = 0; k < 16; k++) {
@@ -227,7 +227,7 @@ VertexOut world_vertex(int vertex_id) {
    * pixels out as the Gouraud polygons' (above), the fragment shader discarding what the walk leaves. The moved corner
    * stays on its triangle's plane (the point whose projection is the grown corner, its position and texture coordinates
    * the triangle's own combination of its corners), so the texture mapping is the GPU's as before */
-  if (u_dos == 1 && u_satellite == 0 && pit == 0 && e < 256 && int(a_color.r + 0.5) == 2 && int(a_tic.a + 0.5) == 4 && (result.pstart & 0x00ffffff) > 0 && result.clip != vec4(2.0, 2.0, 2.0, 1.0)) {
+  if (DOS_XR == 0 && u_dos == 1 && u_satellite == 0 && pit == 0 && e < 256 && int(a_color.r + 0.5) == 2 && int(a_tic.a + 0.5) == 4 && (result.pstart & 0x00ffffff) > 0 && result.clip != vec4(2.0, 2.0, 2.0, 1.0)) {
     int s = (result.pstart & 0x00ffffff) - 1, rel = vertex_id - s, tt = rel / 3, cn = rel - 3 * tt;
     vec2 Q[18]; int n = 0; bool ok = true; vec2 h = 0.5 * u_vp;
     for (int k = 0; k < 16; k++) {
@@ -394,6 +394,10 @@ void remap_depth(inout VertexOut value) {
   }
 }
 void main() {
+#if DOS_XR
+  // Stereo uses hardware clipping and subpixel coverage.
+  output_vertex(world_vertex(u_first + gl_VertexIndex));
+#else
   // SDL_GPU deliberately has no geometry shader. Six output vertices per
   // source triangle reproduce Mercs' former GS: one triangle when all corners
   // survive (the second is degenerate), two when clipping makes a quad.
@@ -428,4 +432,5 @@ void main() {
   int index = corner < 3 ? corner : count == 4 ? (corner == 3 ? 0 : corner - 2) : 0;
   VertexOut value = clipped_vertex(p[0], p[1], p[2], weights[index], boundary[index]);
   remap_depth(value); output_vertex(value);
+#endif
 }

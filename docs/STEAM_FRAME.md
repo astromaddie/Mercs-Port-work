@@ -31,3 +31,9 @@ In Mission Select, D-pad up and down moves a row and left and right moves a page
 ## Menu and restart check
 
 Launch the retail DOS build with `--vr-missions`. Open the first briefing and launch it, then pause and select Restart Mission. Open Mission Select and launch the second scene. Each launch should log the scene with a simulation clock of 0 ms. For unattended diagnostics set `MERCS_VR_SMOKE=1 MERCS_VR_MENU_SMOKE=1 MERCS_VR_PERF_ONLY=1` before launching this build. The scripted run makes the same transitions and logs the submitted stereo frames.
+
+## Stereo render path
+
+The Linux stereo shaders use hardware near-plane clipping. The desktop and flat-panel paths keep the original DOS span renderer. Regenerate the stereo SPIR-V with `python3 scripts/gen_shaders.py --xr-vulkan`.
+
+On the Frame at 1728 × 1728 and 72 Hz, a native OpenXR menu check completed mission launch, restart, and mission switching in one session. The steady BET1SCN1 run submitted 62 stereo frames over 12.11 seconds. A hardware-clipping prototype submitted 103 over 12.32 seconds at the same size. The capture comparison for the stereo shader split matched all 160,000 pixels per eye on the desktop smoke scene.

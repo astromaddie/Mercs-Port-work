@@ -165,16 +165,21 @@ struct glr {
 
 static void glr_draw_arrays(glr *r, int first, int count)
 {
-    if (count <= 0 || ((r->prog == RB_PROG_WORLD || r->prog == RB_PROG_WORLD_DOS) && count > INT_MAX / 2)) return;
+    int program = r->D.u_horizon || r->D.u_shadow < 0 ? RB_PROG_WORLD : r->prog;
+#ifdef MERCS_OPENXR
+    if (program == RB_PROG_WORLD_DOS && r->F.u_dos == 2) program = RB_PROG_WORLD_DOS_XR;
+#endif
+    const int copies = program == RB_PROG_WORLD || program == RB_PROG_WORLD_DOS ? 2 : 1;
+    if (count <= 0 || count > INT_MAX / copies) return;
     r->D.u_first = first;
     r->F.u_fbh = (float)rb_target_height();
-    rb_program(r->D.u_horizon || r->D.u_shadow < 0 ? RB_PROG_WORLD : r->prog);
+    rb_program(program);
     rb_uniforms(0, &r->F, sizeof r->F);
     rb_uniforms(1, &r->D, sizeof r->D);
     /* The world shader emits up to two near-clipped triangles per input
      * triangle (both looks: DOS relights the corners it makes on the near
      * plane). All native draws begin at zero; u_first is the storage vertex base. */
-    rb_draw(0, r->prog == RB_PROG_WORLD || r->prog == RB_PROG_WORLD_DOS ? count * 2 : count);
+    rb_draw(0, count * copies);
 }
 
 /* A complete auxiliary mesh (sky, ground, sprites), with disabled object-only

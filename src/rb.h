@@ -44,7 +44,11 @@ enum { RB_LESS, RB_LEQUAL };
  * Textures 0..3: main texture, DOS table, particle table, map palette.
  * HUD binding 0: x,y,u,v; fragment uniform 0: rb_hud_draw; texture 0.
  * PARTICLE binding 0: clip-position4, colour3; no uniforms or textures. */
-enum { RB_PROG_WORLD, RB_PROG_WORLD_DOS, RB_PROG_HUD, RB_PROG_PARTICLE, RB_PROG_COUNT };
+enum { RB_PROG_WORLD, RB_PROG_WORLD_DOS, RB_PROG_HUD, RB_PROG_PARTICLE,
+#ifdef MERCS_OPENXR
+       RB_PROG_WORLD_DOS_XR,
+#endif
+       RB_PROG_COUNT };
 /* the GPU backends (mw2port.cfg gpu=): AUTO = the platform's first (Windows Direct3D 12, then Vulkan) */
 enum { RB_GPU_AUTO, RB_GPU_D3D12, RB_GPU_VULKAN, RB_GPU_METAL };
 #define RB_STREAM 0xffffffffu   /* rb_vertex: the frame's transient data (rb_stream) */
