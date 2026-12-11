@@ -43,3 +43,5 @@ I ran the menu smoke check through Steam at 72 Hz and 1728 Ã— 1728 per eye. T
 For cockpit timing, set `MERCS_VR=1 MERCS_VR_SMOKE=1 MERCS_VR_PERF_ONLY=1 MERCS_VR_PRACTICE=1` and launch `--mission BET1SCN1 --edition dos`. At the same display settings, two runs through Steam delivered 67.2 to 68.6 stereo frames per second from seconds 3 through 11. The timing log includes the actual submission rate and the p50 and p95 work for each stage.
 
 The stereo DOS shaders now fix the existing subpixel mode at build time. I got 71.5 stereo frames per second in both 72 Hz runs of BET1SCN1 at 1728 × 1728 per eye. The two builds matched all 2,985,984 pixels per eye with the same fixed starting view.
+
+I also tried separate backdrop and ground buffers for each eye in BET1SCN1. That cut the usual render pass count from nine to seven, but Turnip tiled more often. The application command buffer went from 14.39 ms to 16.58 ms at p95, and two runs fell to 68.2–68.5 stereo frames per second. I kept the faster buffer path.
