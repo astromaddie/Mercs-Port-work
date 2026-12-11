@@ -77,6 +77,12 @@ void rb_read_rgb(int x, int y, int w, int h, unsigned char *rgb);
 /* Same layout, with actual GPU alpha retained; 1 on successful fenced readback, 0 on failure. */
 int  rb_read_rgba(int x, int y, int w, int h, unsigned char *rgba);
 void rb_finish(void);                    /* run everything recorded and wait for the GPU */
+#ifdef MERCS_OPENXR
+#include "xr_game.h"
+int rb_xr_begin(mercs_vr_frame *frame);
+void rb_xr_menu(bool active);
+void rb_xr_target(int eye, int w, int h);
+#endif
 void rb_present(void);                   /* run the frame and show the window's picture */
 
 /* state, as OpenGL's */

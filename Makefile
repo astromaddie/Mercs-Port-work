@@ -105,6 +105,31 @@ MERCS_SDL_CFLAGS = $(SDL3_CFLAGS)
 mercs: $(WINRES) $(MERCS_OBJ) build/mercs_sim.o build/miniaudio.o
 	$(CC) $(CFLAGS) $^ -o $@ $(SDL3_LIBS) $(LDLIBS) $(DLLIB) $(WINLIBS)
 
+# Standalone headset build. Keep the desktop objects and flags independent.
+ifeq ($(UNAME_S),Linux)
+ifdef OPENXR_DIR
+  OPENXR_CFLAGS ?= -I$(OPENXR_DIR)/include
+  OPENXR_LIBS ?= -L$(OPENXR_DIR)/lib -lopenxr_loader
+else
+  OPENXR_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags openxr)
+  OPENXR_LIBS ?= $(shell $(PKG_CONFIG) --libs openxr)
+endif
+MERCS_VR_CFLAGS = $(MERCS_SDL_CFLAGS) $(OPENXR_CFLAGS) -DMERCS_OPENXR
+MERCS_VR_OBJ = $(patsubst %.c,build/mercs-vr/%.o,$(sort $(MERCS_SRC) src/xr_game.c))
+mercs-vr: $(MERCS_VR_OBJ) build/mercs-vr/sim.o build/miniaudio.o
+	$(CC) $(CFLAGS) $^ -o $@ $(SDL3_LIBS) $(OPENXR_LIBS) $(LDLIBS) $(DLLIB)
+
+build/mercs-vr/%.o: %.c Makefile | check-sdl3
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Wno-conversion -Isrc -Ithird_party $(MERCS_VR_CFLAGS) -DSDL_MAIN_HANDLED -MMD -MP -c $< -o $@
+
+build/mercs-vr/sim.o: tools/glview.c Makefile | check-sdl3
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Wno-conversion -Isrc -Ithird_party $(MERCS_VR_CFLAGS) -DSDL_MAIN_HANDLED -Dmain=mercs_sim_main -MMD -MP -c $< -o $@
+
+-include $(MERCS_VR_OBJ:.o=.d) build/mercs-vr/sim.d
+endif
+
 ifeq ($(UNAME_S),Darwin)
 app: mercs
 	PKG_CONFIG="$(PKG_CONFIG)" sh scripts/macos_mercs_app.sh
@@ -668,7 +693,7 @@ check-packaging:
 	python3 tests/test_macos_mercs_app.py
 
 clean:
-	rm -rf build test_mercs_gpu_shell test_mercs_hud_backend test_mercs_gpu_settings $(BIN) $(GPU_BIN) $(MERCS_TEST_BIN) $(MERCS_SHELL_TEST_BIN) test_mercs_fixed_player test_mercs_playthrough test_mercs_playthrough_career test_mercs_playthrough_geometry mercs mercs.exe mw2 mw2.exe missionsim
+	rm -rf build test_mercs_gpu_shell test_mercs_hud_backend test_mercs_gpu_settings $(BIN) $(GPU_BIN) $(MERCS_TEST_BIN) $(MERCS_SHELL_TEST_BIN) test_mercs_fixed_player test_mercs_playthrough test_mercs_playthrough_career test_mercs_playthrough_geometry mercs mercs-vr mercs.exe mw2 mw2.exe missionsim
 
 # The foundation packaging scripts have not been adapted or validated for Mercs.
 dist:

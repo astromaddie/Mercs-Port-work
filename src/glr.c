@@ -2216,6 +2216,15 @@ static void dos_set_projection(glr *r, const glr_view *v, const float proj[16], 
         sh2[k3] = 2; ms[k3] = lo;
         if (t > 15) { sh2[k3] = t - 13; ms[k3] = (uint32_t)(val[k3] >> (t - 15)); }
     }
+#ifdef MERCS_OPENXR
+    if (v->vr_camera) {
+        for (c3 = 0; c3 < 3; ++c3) {
+            rows[0][c3] = llrint((double)view[c3 * 4] * (c3 == 2 ? -536870912.0 : 536870912.0));
+            rows[1][c3] = llrint((double)view[c3 * 4 + 1] * (c3 == 2 ? -536870912.0 : 536870912.0));
+            rows[2][c3] = llrint((double)view[c3 * 4 + 2] * (c3 == 2 ? 536870912.0 : -536870912.0));
+        }
+    } else
+#endif
     if (v->free_cam && v->look_rot_ok && v->ortho_w <= 0) {
         for (k3=0;k3<3;k3++) for(c3=0;c3<3;c3++)
             rows[k3][c3]=(int64_t)llrint((double)v->look_rot[c3*3+k3]*536870912.0);
@@ -2516,6 +2525,16 @@ static int dos_shadow_mask(glr *r, const glr_view *v, const float mvp[16], const
     return solid ? 2 : r->shd_row + 2;   /* mode 2 fills the mask with palette entry zero */
 }
 
+#ifdef MERCS_OPENXR
+void glr_vr_hud_projection(glr *r, const glr_view *v, int w, int h)
+{
+    const float eye[] = {v->eye[0], v->eye[1], -v->eye[2]};
+    float projection[16], view[16] = {0};
+    perspective(projection, v->vfov, (float)w / (float)h, 8.0f, 2.0e6f);
+    dos_set_projection(r, v, projection, view, eye, w, h, 0xffffu, 0);
+}
+#endif
+
 static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, int auxiliary)
 {
     float proj[16], view[16], mvp[16], eye[3], L[3], ll, dist;
@@ -2525,7 +2544,12 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
     int s;
     int minf = v->bilinear ? RB_LINEAR_MIPMAP_LINEAR : RB_NEAREST, magf = v->bilinear ? RB_LINEAR : RB_NEAREST;
     int eminf, emagf;
-    const int fixed_dos_projection = r->dos && (v->dos_resolution || auxiliary);
+#ifdef MERCS_OPENXR
+    const glr_vr_camera *vr = auxiliary ? NULL : v->vr_camera;
+#else
+    const int vr = 0;
+#endif
+    const int fixed_dos_projection = !vr && r->dos && (v->dos_resolution || auxiliary);
     const unsigned dos_y_scale = (unsigned)glr_dos_pixel_aspect(v->dos_resolution);
     const int dos_haze_width = auxiliary && r->dos_ok ? r->dos_vw : w;
     const float aspect = (float)w / (float)(h > 0 ? h : 1);
@@ -2600,6 +2624,24 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
         view[13]=-(cr[1]*v->eye[0]+cr[4]*v->eye[1]+cr[7]*v->eye[2]);
         view[14]=cr[2]*v->eye[0]+cr[5]*v->eye[1]+cr[8]*v->eye[2]; view[15]=1;
     }
+#ifdef MERCS_OPENXR
+    if (vr) {
+        const float l = vr->tangents[0], right = vr->tangents[1], b = vr->tangents[2], top = vr->tangents[3];
+        perspective(proj, v->vfov, aspect, 8.0f, r->env_has[0] ? 2.0e6f : dist * 4.0f + r->radius * 2);
+        proj[0] = 2.0f / (right - l);
+        proj[5] = 2.0f / (top - b);
+        proj[8] = (right + l) / (right - l);
+        proj[9] = (top + b) / (top - b);
+        memcpy(cockpit_projection, proj, sizeof proj);
+        memcpy(eye, vr->eye, sizeof eye);
+        for (int i = 0; i < 3; ++i) {
+            const float *axis = vr->basis[i];
+            r->center[i] = eye[i] - vr->basis[2][i] * 1000.0f;
+            for (int j = 0; j < 3; ++j) view[j * 4 + i] = axis[j];
+            view[12 + i] = -(axis[0] * eye[0] + axis[1] * eye[1] + axis[2] * eye[2]);
+        }
+    }
+#endif
     mat_mul(mvp, proj, view);
     if (r->dos) dos_set_projection(r, v, proj, view, eye, w, h, dos_y_scale, fixed_dos_projection);
 
@@ -2758,11 +2800,15 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
             UV(r->F.u_mvp, ident, 16);
             UV(r->F.u_view, ident, 16);
             UV(r->F.u_hz_r, Rv, (1) * 3); UV(r->F.u_hz_u, Uv, (1) * 3); UV(r->F.u_hz_f, Fv, (1) * 3);
-            U4(r->F.u_hz_c, (float)x0 + (float)w * 0.5f, (float)y0 + (float)h * 0.5f, fx, fy);
+            if (vr) {
+                const float hw = (float)w * 0.5f, hh = (float)h * 0.5f;
+                U4(r->F.u_hz_c, (float)x0 + hw * (1.0f - proj[8]), (float)y0 + hh * (1.0f - proj[9]),
+                   hw * proj[0], hh * proj[5]);
+            } else U4(r->F.u_hz_c, (float)x0 + (float)w * 0.5f, (float)y0 + (float)h * 0.5f, fx, fy);
             /* 0x14d32 sets the haze thickness for the full display once. */
             r->F.u_hz_band = v->dos_band * (float)dos_haze_width / 320.0f;
             U2(r->F.u_hz_x, (float)x0, (float)(x0 + w));
-            r->F.u_hz_smooth = v->dos_sky_smooth;
+            r->F.u_hz_smooth = v->dos_sky_smooth || vr;
             U3(r->F.u_hz_indices, (float)v->dos_sky_index, 126.0f, (float)v->dos_ground_index);
             U2(r->F.u_vpo, (float)x0, (float)y0);
             U2(r->F.u_vp, (float)w, (float)h);
@@ -2774,7 +2820,7 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
             r->D.u_horizon = 0;
             r->D.u_shadow = 0;
             /* TRA3STAR's one-corner polygons occupy one pixel in the original video modes. */
-            if (r->dots_n[0] + r->dots_n[1] > 0 && v->ortho_w <= 0)
+            if (!vr && r->dots_n[0] + r->dots_n[1] > 0 && v->ortho_w <= 0)
                 dos_draw_points(r, v, w, h);
         }
         if (r->env_has[1] && !r->dos) {
@@ -2897,7 +2943,7 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
             UV(r->F.u_view, view, 16);
             r->F.u_fog_density = v->ortho_w > 0 ? 0.0f : fog_k(v->fog_density);
             U4(r->F.u_tifog, v->ortho_w > 0 ? 0 : v->ti_fog[0], v->ti_fog[1], ground_fog_mode, v->ti_fog[2]);
-            r->F.u_dos = r->dos;
+            r->F.u_dos = vr ? 2 : r->dos;
             r->D.u_tilit = v->ti_light && !r->dos ? 2 : 0;
             rb_texture(0, v->flat_ground && r->ground_flat && !r->dos ? r->ground_flat : r->mercs_ground_tex);
             rb_tex_filter(v->flat_ground && r->ground_flat && !r->dos ? r->ground_flat : r->mercs_ground_tex, (int)(r->dos ? RB_NEAREST : eminf), (int)(r->dos ? RB_NEAREST : emagf));
@@ -2961,7 +3007,7 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
 
         rb_texture(1, r->dos_tex);
 
-        r->F.u_dos = v->wire ? 0 : 1;
+        r->F.u_dos = v->wire ? 0 : vr ? 2 : 1;
         /* Convert the DOS draw key from quarter centimeters to the same
          * clip depth used by the world and its effects. */
         U2(r->F.u_depth_remap, -proj[10], 4.0f * proj[14]);
@@ -2986,7 +3032,7 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
         r->F.u_dos_light = v->point_light || !no_light;
         r->F.u_dos_fogdist = v->ortho_w > 0 ? 0.0f : v->dos_fogdist;
         r->F.u_dos_dir = v->point_light || camera_light ? 0 : v->dos_dir;
-        r->F.u_dos_smooth = v->dos_sky_smooth;   /* the port's dos_shading=smooth */
+        r->F.u_dos_smooth = v->dos_sky_smooth || vr;   /* the port's dos_shading=smooth */
         r->F.u_fog_density = 0;
     }
 

@@ -102,6 +102,11 @@ static int g_win_samples = 1, g_win_made, g_win_w, g_win_h;
 /* the window's picture's format: on Vulkan the swapchain's (shown with a copy - a blit is a draw, 7 ms a frame at 1920 x
  * 1080 in Mesa's software Vulkan), else RGBA8 (shown with a blit, the documented way on Direct3D 12 and Metal) */
 static SDL_GPUTextureFormat g_win_fmt = COLOR_FMT;   /* g_win_made: the samples asked for when made */
+#ifdef MERCS_OPENXR
+static mercs_xr_game *g_xr;
+static rb_tex g_eyes[MERCS_XR_EYES];
+static bool g_xr_failed;
+#endif
 static rpipe *g_pipes;
 static int g_npipes, g_cappipes;
 static rsamp *g_samps;
@@ -298,11 +303,28 @@ int rb_init(SDL_Window *win, int pref, int samples, char *err, size_t errn)
     if (!env || !*env) env = getenv("MW2_GPU");   /* tests / troubleshooting: d3d12 | vulkan */
     if (env) pref = SDL_strcasecmp(env, "vulkan") == 0 ? RB_GPU_VULKAN : SDL_strcasecmp(env, "d3d12") == 0 ? RB_GPU_D3D12 : pref;
     order_for(pref, order, &n);
+#ifdef MERCS_OPENXR
+    if (getenv("MERCS_VR")) {
+        g_xr = mercs_xr_new();
+        if (!g_xr) {
+            if (err && errn) SDL_snprintf(err, errn, "Could not allocate OpenXR state");
+            return -1;
+        }
+        order[0] = RB_GPU_VULKAN;
+        n = 1;
+        win = NULL;   /* SDL still supplies the offscreen video driver and events. */
+        samples = 1;
+        g_xr_failed = false;
+    }
+#endif
     if (err && errn) err[0] = 0;
     for (k = 0; k < n && !g_dev; k++) {
         SDL_PropertiesID p = device_props(order[k]);
         startup_stage(order[k], "creating the device");
-        g_dev = SDL_CreateGPUDeviceWithProperties(p);
+#ifdef MERCS_OPENXR
+        if (!g_xr || mercs_xr_device_props(g_xr, p))
+#endif
+            g_dev = SDL_CreateGPUDeviceWithProperties(p);
         SDL_DestroyProperties(p);
         if (!g_dev) {
             if (err && errn) { size_t at = strlen(err); SDL_snprintf(err + at, errn - at, "%s%s: %s", at ? "; " : "", backend_sdl_name(order[k]), SDL_GetError()); }
@@ -336,7 +358,13 @@ int rb_init(SDL_Window *win, int pref, int samples, char *err, size_t errn)
             continue;
         }
     }
-    if (!g_dev) return -1;
+    if (!g_dev) {
+#ifdef MERCS_OPENXR
+        mercs_xr_free(g_xr);
+        g_xr = NULL;
+#endif
+        return -1;
+    }
     g_win = win;
     g_swapchain_failed = g_submit_failed = false;
 #if SDL_VERSION_ATLEAST(3, 4, 0)
@@ -372,6 +400,13 @@ int rb_init(SDL_Window *win, int pref, int samples, char *err, size_t errn)
     memset(&S, 0, sizeof S);
     S.dtest = 0; S.dwrite = 1; S.dfunc = RB_LESS;
     g_win_samples = samples > 1 ? samples : 1;
+#ifdef MERCS_OPENXR
+    if (g_xr && !mercs_xr_start(g_xr, g_dev)) {
+        if (err && errn) SDL_snprintf(err, errn, "Could not start the OpenXR session");
+        rb_quit();
+        return -1;
+    }
+#endif
     startup_stage(g_backend, g_devname);
     printf("gpu: %s (%s)\n", rb_backend_name(), g_devname);
     fflush(stdout);
@@ -384,6 +419,9 @@ void rb_quit(void)
     int k;
     if (!g_dev) return;
     rb_finish();
+#ifdef MERCS_OPENXR
+    mercs_xr_stop(g_xr);
+#endif
     for (k = 1; k < g_ntex; k++) if (g_tex[k].live) { release_now(0, g_tex[k].t); release_now(0, g_tex[k].msaa); release_now(0, g_tex[k].depth); }
     for (k = 1; k < g_nbuf; k++) if (g_buf[k].live) release_now(1, g_buf[k].b);
     for (k = 0; k < g_npipes; k++) SDL_ReleaseGPUGraphicsPipeline(g_dev, g_pipes[k].p);
@@ -394,6 +432,11 @@ void rb_quit(void)
     if (g_down) SDL_ReleaseGPUTransferBuffer(g_dev, g_down);
     if (g_win) SDL_ReleaseWindowFromGPUDevice(g_dev, g_win);
     SDL_DestroyGPUDevice(g_dev);
+#ifdef MERCS_OPENXR
+    mercs_xr_free(g_xr);
+    g_xr = NULL;
+    memset(g_eyes, 0, sizeof g_eyes);
+#endif
     g_dev = NULL;
     free(g_tex); free(g_buf); free(g_pipes); free(g_samps); free(g_cmd); free(g_pre); free(g_up); free(g_st); free(g_un); free(g_rel);
     g_tex = NULL; g_buf = NULL; g_pipes = NULL; g_samps = NULL; g_cmd = NULL; g_pre = NULL; g_up = g_st = g_un = NULL; g_rel = NULL;
@@ -493,6 +536,11 @@ static SDL_GPUGraphicsPipeline *pipeline(int prog, int has_depth, int samples, i
         ctd.blend_state.src_color_blendfactor = sf; ctd.blend_state.dst_color_blendfactor = df; ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
         /* glBlendFunc sets the alpha's factors alike (DST_COLOR reads the destination's alpha for it) */
         ctd.blend_state.src_alpha_blendfactor = blend == RB_BLEND_MUL ? SDL_GPU_BLENDFACTOR_DST_ALPHA : sf;
+#ifdef MERCS_OPENXR
+        /* The compositor's HUD layer expects premultiplied colour and coverage alpha. */
+        if (g_xr && prog == RB_PROG_HUD && blend == RB_BLEND_ALPHA)
+            ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+#endif
         ctd.blend_state.dst_alpha_blendfactor = df; ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     }
     if ((cmask & 15) != 15) { ctd.blend_state.enable_color_write_mask = true; ctd.blend_state.color_write_mask = (SDL_GPUColorComponentFlags)(cmask & 15); }
@@ -1226,6 +1274,22 @@ void rb_finish(void)
     }
 }
 
+#ifdef MERCS_OPENXR
+int rb_xr_begin(mercs_vr_frame *frame)
+{
+    return g_xr_failed ? -2 : mercs_xr_begin(g_xr, frame);
+}
+
+void rb_xr_menu(bool active) { mercs_xr_menu(g_xr, active); }
+
+void rb_xr_target(int eye, int w, int h)
+{
+    if (!g_eyes[eye]) g_eyes[eye] = rb_target_new(w, h, 1);
+    rb_target(g_eyes[eye]);
+}
+
+#endif
+
 void rb_present(void)
 {
     SDL_GPUCommandBuffer *cb;
@@ -1243,6 +1307,16 @@ void rb_present(void)
     }
     cb = acquire();
     exec_list(cb);
+#ifdef MERCS_OPENXR
+    if (g_xr) {
+        SDL_GPUTexture *images[MERCS_XR_SURFACES];
+        for (int i = 0; i < MERCS_XR_EYES; ++i) images[i] = g_eyes[i] ? g_tex[g_eyes[i]].t : NULL;
+        images[MERCS_XR_HUD] = g_win_tex ? g_tex[g_win_tex].t : NULL;
+        g_xr_failed = !mercs_xr_submit(g_xr, cb, images);
+        list_reset();
+        return;
+    }
+#endif
     if (stats) t1 = SDL_GetPerformanceCounter();
     if (g_win && g_win_tex) {
         bool acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cb, g_win, &sc, &sw, &sh);

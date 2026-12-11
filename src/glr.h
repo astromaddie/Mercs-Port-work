@@ -31,6 +31,13 @@
 
 typedef struct glr glr;
 
+#ifdef MERCS_OPENXR
+typedef struct {
+    float eye[3], basis[3][3]; /* Renderer coordinates. Right, up, back. */
+    float tangents[4];        /* Left, right, down, up. */
+} glr_vr_camera;
+#endif
+
 enum { GLR_DOS_LOCAL_LIGHTS = 32 };
 
 typedef struct {
@@ -56,6 +63,9 @@ typedef struct {
     float map_clear[3];      /* satellite background (Mercs DOS 0x11970 -> 0x6aa20(window, [0xb3ea0]): palette 0xd0, 0xdf with a fog LUMA) */
     int   free_cam;          /* 1: first-person camera at eye[] (game coords) looking along look_yaw/look_pitch */
     float eye[3], look_yaw, look_pitch;
+#ifdef MERCS_OPENXR
+    const glr_vr_camera *vr_camera;
+#endif
     int   look_rot_ok;       /* optional complete game-space camera orientation (falling cockpit) */
     float look_rot[9];       /* row-major: columns right/up/forward; includes roll */
     int   wire;              /* image enhancement: black background, polygons as lines (world red, actors blue) */
@@ -251,6 +261,9 @@ void glr_set_titanium_extra(glr *r, texture *const bank0[GLR_SLOTS], const glr_t
 
 /* Draw into the currently bound framebuffer, viewport w x h. */
 void glr_draw(glr *r, const glr_view *v, int w, int h);
+#ifdef MERCS_OPENXR
+void glr_vr_hud_projection(glr *r, const glr_view *v, int w, int h);
+#endif
 /* Auxiliary view: preserves the main frame's CPU HUD projection and framing center. */
 void glr_draw_rect(glr *r, const glr_view *v, int x0, int y0, int w, int h);
 

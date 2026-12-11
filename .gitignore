@@ -65,3 +65,5 @@ __pycache__/
 # Whole-engine original-code research retained only in the full private handoff.
 # Normal application builds and tests do not depend on these exports.
 /docs/research/private-exports/
+
+/mercs-vr
