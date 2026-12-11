@@ -1,0 +1,26 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 61585cca1..d1503898a 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -13111,7 +13111,9 @@ static XrResult VULKAN_CreateXRSwapchain(
+     VulkanRenderer *renderer = (VulkanRenderer *)driverData;
+
+     XrSwapchainCreateInfo createInfo = *oldCreateInfo;
+-    createInfo.format = SDLToVK_TextureFormat[format];
++    if (!(createInfo.usageFlags & XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT) || !createInfo.format) {
++        createInfo.format = SDLToVK_TextureFormat[format];
++    }
+
+     result = renderer->xr->xrCreateSwapchain(session, &createInfo, swapchain);
+     if (result != XR_SUCCESS) return result;
+@@ -13368,6 +13370,10 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+         SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "SDL_GPU Driver: Vulkan");
+     }
+
++#ifdef HAVE_GPU_OPENXR
++    SDL_SetNumberProperty(renderer->props, "SDL.gpu.device.xr.rgba8_srgb_swapchain_format", VK_FORMAT_R8G8B8A8_SRGB);
++#endif
++
+     // Record device name
+     const char *deviceName = renderer->physicalDeviceProperties.properties.deviceName;
+     SDL_SetStringProperty(

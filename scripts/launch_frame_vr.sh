@@ -17,6 +17,8 @@ fi
 export MERCS_CONFIG="$data_dir/mercsport.cfg"
 export MERCS_VR=1
 export SDL_VIDEODRIVER=offscreen
+# Keep the full-size eye passes in sysmem on Turnip.
+export TU_DEBUG="${TU_DEBUG-sysmem}"
 export SDL_OPENXR_LIBRARY="$app_dir/libopenxr_loader.so.1"
 export LD_LIBRARY_PATH="$app_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 

@@ -163,13 +163,8 @@ struct glr {
 #define U4(d, a, b, c, e) ((d)[0] = (a), (d)[1] = (b), (d)[2] = (c), (d)[3] = (e))
 #define UV(d, s, n) memcpy((d), (s), (n) * sizeof(float))
 
-static void glr_draw_arrays(glr *r, int first, int count)
+static void glr_draw_program(glr *r, int program, int first, int count, int copies)
 {
-    int program = r->D.u_horizon || r->D.u_shadow < 0 ? RB_PROG_WORLD : r->prog;
-#ifdef MERCS_OPENXR
-    if (program == RB_PROG_WORLD_DOS && r->F.u_dos == 2) program = RB_PROG_WORLD_DOS_XR;
-#endif
-    const int copies = program == RB_PROG_WORLD || program == RB_PROG_WORLD_DOS ? 2 : 1;
     if (count <= 0 || count > INT_MAX / copies) return;
     r->D.u_first = first;
     r->F.u_fbh = (float)rb_target_height();
@@ -180,6 +175,18 @@ static void glr_draw_arrays(glr *r, int first, int count)
      * triangle (both looks: DOS relights the corners it makes on the near
      * plane). All native draws begin at zero; u_first is the storage vertex base. */
     rb_draw(0, count * copies);
+}
+
+static void glr_draw_arrays(glr *r, int first, int count)
+{
+    int program = r->D.u_horizon || r->D.u_shadow < 0 ? RB_PROG_WORLD : r->prog;
+#ifdef MERCS_OPENXR
+    if (program == RB_PROG_WORLD_DOS && r->F.u_dos == 2) {
+        program = r->F.u_dos_texture_linear ? RB_PROG_WORLD_DOS_XR : RB_PROG_WORLD_DOS_XR_NEAREST;
+    }
+#endif
+    const int copies = program == RB_PROG_WORLD || program == RB_PROG_WORLD_DOS ? 2 : 1;
+    glr_draw_program(r, program, first, count, copies);
 }
 
 /* A complete auxiliary mesh (sky, ground, sprites), with disabled object-only
@@ -2820,7 +2827,11 @@ static void draw_view(glr *r, const glr_view *v, int x0, int y0, int w, int h, i
             r->D.u_horizon = 1;
             r->D.u_shadow = shadow;
             rb_depth_test(0); rb_depth_write(0);
-            glr_draw_arrays(r, 42, 6);
+#ifdef MERCS_OPENXR
+            if (vr) glr_draw_program(r, RB_PROG_WORLD_XR_HORIZON, 42, 6, 2);
+            else
+#endif
+                glr_draw_arrays(r, 42, 6);
             rb_depth_write(1); rb_depth_test(1);
             r->D.u_horizon = 0;
             r->D.u_shadow = 0;

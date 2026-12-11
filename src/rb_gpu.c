@@ -30,7 +30,7 @@
 #define MAXT 4   /* texture units */
 #ifdef MERCS_OPENXR
 #include "rb_xr_shaders.h"
-enum { XR_VS = RB_SH_COUNT, XR_FS, SHADER_COUNT };
+enum { XR_VS = RB_SH_COUNT, XR_FS, XR_NEAREST_FS, XR_HORIZON_FS, SHADER_COUNT };
 #else
 enum { SHADER_COUNT = RB_SH_COUNT };
 #endif
@@ -112,7 +112,7 @@ static SDL_GPUTextureFormat g_win_fmt = COLOR_FMT;   /* g_win_made: the samples 
 #ifdef MERCS_OPENXR
 static mercs_xr_game *g_xr;
 static rb_tex g_eyes[MERCS_XR_EYES];
-static bool g_xr_failed;
+static bool g_xr_failed, g_xr_list_flushed;
 #endif
 static rpipe *g_pipes;
 static int g_npipes, g_cappipes;
@@ -161,6 +161,8 @@ static const int PROG_VS[RB_PROG_COUNT + 1] = {
     [RB_PROG_PARTICLE] = RB_SH_PALETTE_PARTICLE_VS, [PROG_CLEAR] = RB_SH_CLEAR_VS,
 #ifdef MERCS_OPENXR
     [RB_PROG_WORLD_DOS_XR] = XR_VS,
+    [RB_PROG_WORLD_DOS_XR_NEAREST] = XR_VS,
+    [RB_PROG_WORLD_XR_HORIZON] = RB_SH_WORLD_VS,
 #endif
 };
 static const int PROG_FS[RB_PROG_COUNT + 1] = {
@@ -168,6 +170,8 @@ static const int PROG_FS[RB_PROG_COUNT + 1] = {
     [RB_PROG_PARTICLE] = RB_SH_PALETTE_PARTICLE_FS, [PROG_CLEAR] = RB_SH_CLEAR_FS,
 #ifdef MERCS_OPENXR
     [RB_PROG_WORLD_DOS_XR] = XR_FS,
+    [RB_PROG_WORLD_DOS_XR_NEAREST] = XR_NEAREST_FS,
+    [RB_PROG_WORLD_XR_HORIZON] = XR_HORIZON_FS,
 #endif
 };
 static const int PROG_NV[RB_PROG_COUNT + 1] = {[RB_PROG_HUD] = 1, [RB_PROG_PARTICLE] = 1};
@@ -1291,6 +1295,9 @@ void rb_finish(void)
     SDL_GPUFence *f;
     if (!g_dev) return;
     cb = acquire();
+#ifdef MERCS_OPENXR
+    if (g_xr && g_ncmd) g_xr_list_flushed = true;
+#endif
     exec_list(cb);
     f = SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
     list_reset();
@@ -1304,7 +1311,10 @@ void rb_finish(void)
 #ifdef MERCS_OPENXR
 int rb_xr_begin(mercs_vr_frame *frame)
 {
-    return g_xr_failed ? -2 : mercs_xr_begin(g_xr, frame);
+    if (g_xr_failed) return -2;
+    const int result = mercs_xr_begin(g_xr, frame);
+    if (result == 1) g_xr_list_flushed = false;
+    return result;
 }
 
 void rb_xr_menu(bool active) { mercs_xr_menu(g_xr, active); }
@@ -1328,6 +1338,46 @@ void rb_xr_target(int eye, int w, int h)
     rb_target(g_eyes[eye]);
 }
 
+/* External swapchain images can have unrelated previous contents. Use them
+ * only for eyes that get a full clear and are never sampled in this list. */
+static bool xr_can_render_direct(SDL_GPUTexture *const eyes[MERCS_XR_EYES])
+{
+    int eye = -1;
+    bool cleared[MERCS_XR_EYES] = {false};
+    for (int i = 0; i < g_ncmd; ++i) {
+        const rcmd *cmd = &g_cmd[i];
+        if (cmd->type == C_TARGET) {
+            eye = -1;
+            for (int j = 0; j < MERCS_XR_EYES; ++j)
+                if (cmd->tg.t == eyes[j]) eye = j;
+        } else if (cmd->type == C_CLEAR && eye >= 0 && cmd->nv) {
+            cleared[eye] = true;
+        } else if (cmd->type == C_DRAW) {
+            if (eye >= 0 && !cleared[eye]) return false;
+            for (int j = 0; j < cmd->nt; ++j)
+                for (int k = 0; k < MERCS_XR_EYES; ++k)
+                    if (cmd->tx[j] == eyes[k]) return false;
+        } else if (cmd->type == C_BLIT) {
+            for (int j = 0; j < MERCS_XR_EYES; ++j)
+                if (cmd->blit.source.texture == eyes[j] || cmd->blit.destination.texture == eyes[j]) return false;
+        }
+    }
+    return cleared[0] && cleared[1];
+}
+
+static void xr_retarget_eyes(void)
+{
+    if (!g_xr || g_xr_list_flushed || !g_eyes[0] || !g_eyes[1]) return;
+    SDL_GPUTexture *eyes[MERCS_XR_EYES], *direct[MERCS_XR_EYES];
+    for (int i = 0; i < MERCS_XR_EYES; ++i) eyes[i] = g_tex[g_eyes[i]].t;
+    if (!xr_can_render_direct(eyes) || !mercs_xr_direct_targets(g_xr, direct)) return;
+    for (int i = 0; i < g_ncmd; ++i) {
+        if (g_cmd[i].type != C_TARGET) continue;
+        for (int eye = 0; eye < MERCS_XR_EYES; ++eye)
+            if (g_cmd[i].tg.t == eyes[eye]) g_cmd[i].tg.t = direct[eye];
+    }
+}
+
 #endif
 
 void rb_present(void)
@@ -1348,6 +1398,7 @@ void rb_present(void)
 #ifdef MERCS_OPENXR
     const bool trace = mercs_xr_profiling(g_xr);
     const Uint64 before = trace ? SDL_GetTicksNS() : 0;
+    xr_retarget_eyes();
 #endif
     cb = acquire();
     exec_list(cb);
@@ -1439,6 +1490,9 @@ static int read_pixels(int x, int y, int w, int h, unsigned char *rgb, int chann
         if (!g_down) return 0;
     }
     cb = acquire();
+#ifdef MERCS_OPENXR
+    if (g_xr && g_ncmd) g_xr_list_flushed = true;
+#endif
     exec_list(cb);
     cp = SDL_BeginGPUCopyPass(cb);
     memset(&src, 0, sizeof src);

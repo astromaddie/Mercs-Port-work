@@ -80,6 +80,9 @@ struct mercs_xr_game {
     bool running, focused, exiting, pending, anchored, armed, smoke, logged_profile;
     bool view_recentered, focused_anchor, menu_active, menu_anchored;
     bool blank_eyes, last_eyes_blank;
+    bool direct_failed;
+    int64_t direct_format;
+    int direct_count;
     unsigned submitted, reused_blank_eyes;
     Uint64 ready_deadline, render_begin;
     perf_trace *profile;
@@ -187,6 +190,45 @@ static bool setup_input(mercs_xr_game *xr)
            checked(xrCreateActionSpace(xr->session, &pointer, &xr->pointer_space), "xrCreateActionSpace");
 }
 
+static void destroy_surfaces(mercs_xr_game *xr)
+{
+    for (int i = MERCS_XR_SURFACES - 1; i >= 0; --i) {
+        surface *target = &xr->targets[i];
+        if (target->images) SDL_DestroyGPUXRSwapchain(xr->gpu, target->handle, target->images);
+        else if (target->handle) xrDestroySwapchain(target->handle);
+        *target = (surface){0};
+    }
+}
+
+static bool create_surfaces(mercs_xr_game *xr, const XrViewConfigurationView views[MERCS_XR_EYES],
+                            SDL_GPUTextureFormat format)
+{
+    for (int i = 0; i < MERCS_XR_SURFACES; ++i) {
+        const bool hud = i == MERCS_XR_HUD;
+        surface *target = &xr->targets[i];
+        /* Keep the launch size fixed. The Frame's recommended extent is the upper bound. */
+        XrSwapchainCreateInfo info = {
+            .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
+            .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
+            .sampleCount = 1, .faceCount = 1, .arraySize = 1, .mipCount = 1,
+            .width = hud ? MERCS_XR_HUD_WIDTH : SDL_min(views[i].recommendedImageRectWidth, EYE_SIZE),
+            .height = hud ? MERCS_XR_HUD_HEIGHT : SDL_min(views[i].recommendedImageRectHeight, EYE_SIZE)
+        };
+        SDL_GPUTextureFormat view_format = format;
+        if (xr->direct_format && !hud) {
+            info.format = xr->direct_format;
+            info.usageFlags |= XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT;
+            view_format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        }
+        if (!checked(SDL_CreateGPUXRSwapchain(xr->gpu, xr->session, &info, view_format,
+                                             &target->handle, &target->images), "SDL_CreateGPUXRSwapchain")) return false;
+        target->rect.extent = (XrExtent2Di){(int32_t)info.width, (int32_t)info.height};
+        fprintf(stderr, "[openxr] %s %u x %u RGBA8 sRGB%s\n", hud ? "HUD" : i == 0 ? "left eye" : "right eye",
+                info.width, info.height, xr->direct_format && !hud ? " (direct)" : "");
+    }
+    return true;
+}
+
 static bool make_targets(mercs_xr_game *xr)
 {
     uint32_t count;
@@ -210,24 +252,17 @@ static bool make_targets(mercs_xr_game *xr)
         fprintf(stderr, "[openxr] RGBA8 sRGB eye images unavailable\n");
         return false;
     }
-    for (int i = 0; i < MERCS_XR_SURFACES; ++i) {
-        const bool hud = i == MERCS_XR_HUD;
-        surface *target = &xr->targets[i];
-        /* Keep the launch size fixed. The Frame's recommended extent is the upper bound. */
-        const XrSwapchainCreateInfo info = {
-            .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
-            .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
-            .sampleCount = 1, .faceCount = 1, .arraySize = 1, .mipCount = 1,
-            .width = hud ? MERCS_XR_HUD_WIDTH : SDL_min(views[i].recommendedImageRectWidth, EYE_SIZE),
-            .height = hud ? MERCS_XR_HUD_HEIGHT : SDL_min(views[i].recommendedImageRectHeight, EYE_SIZE)
-        };
-        if (!checked(SDL_CreateGPUXRSwapchain(xr->gpu, xr->session, &info, format,
-                                             &target->handle, &target->images), "SDL_CreateGPUXRSwapchain")) return false;
-        target->rect.extent = (XrExtent2Di){(int32_t)info.width, (int32_t)info.height};
-        fprintf(stderr, "[openxr] %s %u x %u RGBA8 sRGB\n", hud ? "HUD" : i == 0 ? "left eye" : "right eye",
-                info.width, info.height);
-    }
-    return true;
+    /* A patched SDL Vulkan backend advertises the runtime format it can
+     * expose as an UNORM view. The platform keeps interpreting it as sRGB. */
+    xr->direct_format = SDL_GetNumberProperty(SDL_GetGPUDeviceProperties(xr->gpu),
+                                              "SDL.gpu.device.xr.rgba8_srgb_swapchain_format", 0);
+    if (create_surfaces(xr, views, format)) return true;
+    if (!xr->direct_format) return false;
+    SDL_WaitForGPUIdle(xr->gpu);
+    destroy_surfaces(xr);
+    xr->direct_format = 0;
+    fprintf(stderr, "[openxr] Direct eye targets unavailable; using eye copies\n");
+    return create_surfaces(xr, views, format);
 }
 
 bool mercs_xr_start(mercs_xr_game *xr, SDL_GPUDevice *gpu)
@@ -568,6 +603,25 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
     return 1;
 }
 
+bool mercs_xr_direct_targets(mercs_xr_game *xr, SDL_GPUTexture *eyes[MERCS_XR_EYES])
+{
+    if (!xr || !xr->direct_format || !xr->pending || (xr->blank_eyes && xr->last_eyes_blank)) return false;
+    const XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    const XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
+    for (int i = 0; i < MERCS_XR_EYES; ++i) {
+        const surface *target = &xr->targets[i];
+        uint32_t index;
+        if (!checked(xrAcquireSwapchainImage(target->handle, &acquire, &index), "direct eye acquire") ||
+            !checked(xrWaitSwapchainImage(target->handle, &wait), "direct eye wait")) {
+            xr->direct_failed = true;
+            return false;
+        }
+        eyes[i] = target->images[index];
+        ++xr->direct_count;
+    }
+    return true;
+}
+
 bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUTexture *const surfaces[MERCS_XR_SURFACES])
 {
     if (!xr->pending) {
@@ -611,11 +665,11 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
     /* OpenXR samples the most recently released image. Keep the two black
      * images in their swapchains while the menu quad continues to update. */
     const bool reuse = xr->blank_eyes && xr->last_eyes_blank;
-    const int first = reuse ? MERCS_XR_HUD : 0;
+    const int first = reuse || xr->direct_count == MERCS_XR_EYES ? MERCS_XR_HUD : 0;
     uint32_t indices[MERCS_XR_SURFACES];
     int available = first;
-    bool ok = true;
-    for (int i = first; i < MERCS_XR_SURFACES; ++i) {
+    bool ok = !xr->direct_failed;
+    for (int i = first; ok && i < MERCS_XR_SURFACES; ++i) {
         const surface *target = &xr->targets[i];
         if (!surfaces[i] ||
             !checked(xrAcquireSwapchainImage(target->handle, &acquire, &indices[i]), "xrAcquireSwapchainImage") ||
@@ -644,6 +698,9 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
         if (!ok) fprintf(stderr, "[openxr] submit eye copies: %s\n", SDL_GetError());
     } else SDL_CancelGPUCommandBuffer(commands);
     const Uint64 release_at = trace ? SDL_GetTicksNS() : 0;
+    for (int i = 0; i < xr->direct_count; ++i)
+        if (!checked(xrReleaseSwapchainImage(xr->targets[i].handle, &release), "direct eye release")) ok = false;
+    xr->direct_count = 0;
     for (int i = first; i < available; ++i)
         if (!checked(xrReleaseSwapchainImage(xr->targets[i].handle, &release), "xrReleaseSwapchainImage")) ok = false;
     if (!end_frame(xr, ok ? 2 : 0, ok ? layers : NULL) || !ok) return false;
@@ -706,11 +763,7 @@ void mercs_xr_stop(mercs_xr_game *xr)
     if (xr->submitted)
         fprintf(stderr, "[openxr] session complete: %u stereo frames, %.2f s of display time\n",
                 xr->submitted, (double)(xr->state.predictedDisplayTime - xr->start_time) * 1e-9);
-    for (int i = MERCS_XR_SURFACES - 1; i >= 0; --i) {
-        const surface *target = &xr->targets[i];
-        if (target->images) SDL_DestroyGPUXRSwapchain(xr->gpu, target->handle, target->images);
-        else if (target->handle) xrDestroySwapchain(target->handle);
-    }
+    destroy_surfaces(xr);
     if (xr->pointer_space) xrDestroySpace(xr->pointer_space);
     if (xr->local) xrDestroySpace(xr->local);
     if (xr->session) xrDestroySession(xr->session);

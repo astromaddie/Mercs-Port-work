@@ -60,6 +60,9 @@ layout(std140, set = UBO_SET, binding = 0) uniform WorldFrame {
 #if DOS_XR
 #define u_dos 2
 #endif
+#ifdef XR_DOS_NEAREST
+#define u_dos_texture_linear 0
+#endif
 
 layout(std140, set = UBO_SET, binding = 1) uniform WorldDraw {
     vec4  u_wire;
@@ -92,6 +95,11 @@ int dos_crow(ivec3 r, ivec3 d) {
   uint lo = 0x04000000u; int hi = 0;
   for (int i = 0; i < 3; i++) {
     int a = r[i], b = d[i];
+#if DOS_XR
+    int high, low;
+    imulExtended(a, b, high, low);
+    uint pl = uint(low), ph = uint(high);
+#else
     bool neg = (a < 0) != (b < 0);
     uint ua = a < 0 ? uint(-(a + 1)) + 1u : uint(a), ub = b < 0 ? uint(-(b + 1)) + 1u : uint(b);
     uint al = ua & 0xffffu, ah = ua >> 16, bl = ub & 0xffffu, bh = ub >> 16;
@@ -99,6 +107,7 @@ int dos_crow(ivec3 r, ivec3 d) {
     uint mid = (ll >> 16) + (m1 & 0xffffu) + (m2 & 0xffffu);
     uint pl = (ll & 0xffffu) | (mid << 16), ph = ah * bh + (m1 >> 16) + (m2 >> 16) + (mid >> 16);
     if (neg) { pl = ~pl + 1u; ph = ~ph + (pl == 0u ? 1u : 0u); }
+#endif
     uint s2 = lo + pl; hi += int(ph) + (s2 < lo ? 1 : 0); lo = s2;
   }
   return int((uint(hi) << 5) | (lo >> 27));
@@ -130,6 +139,11 @@ float dos_dnib(float lev, int n) {
 float dos_gouraud_level(float lev) { return u_dos_fogpal != 0 ? 15.0 - lev : lev; }
 /* 64-bit helpers for dos_cos (no int64 in every target): (hi, lo) two's complement */
 uvec2 dos_mul64(int a, int b) {
+#if DOS_XR
+  int high, low;
+  imulExtended(a, b, high, low);
+  return uvec2(uint(high), uint(low));
+#else
   uint ua = uint(abs(a)), ub = uint(abs(b));
   uint a0 = ua & 0xffffu, a1 = ua >> 16, b0 = ub & 0xffffu, b1 = ub >> 16;
   uint p0 = a0 * b0, p1 = a0 * b1, p2 = a1 * b0, p3 = a1 * b1;
@@ -137,6 +151,7 @@ uvec2 dos_mul64(int a, int b) {
   uint lo = (p0 & 0xffffu) | (mid << 16), hi = p3 + (p1 >> 16) + (p2 >> 16) + (mid >> 16);
   if ((a < 0) != (b < 0)) { lo = ~lo + 1u; hi = ~hi + (lo == 0u ? 1u : 0u); }
   return uvec2(hi, lo);
+#endif
 }
 uvec2 dos_add64(uvec2 x, uvec2 y) { uint lo = x.y + y.y; return uvec2(x.x + y.x + (lo < x.y ? 1u : 0u), lo); }
 int dos_sar64(uvec2 x, int r) {   /* the low 32 bits of x >> r, arithmetic, 0 <= r < 64 */

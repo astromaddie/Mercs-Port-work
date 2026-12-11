@@ -514,8 +514,41 @@ float dos_polygon_level(vec3 normal, bool has_normal, float C) {
   return dos_dnib(clamp(floor(floor(C / 2.0) * light / 1088.0), 0.0, 15.0), v_dnib);
 }
 #endif
+void dos_horizon() {
+  // The DOS haze polygon walks integer screen coordinates and includes
+  // the horizon row. A backdrop with no haze uses the ray at pixel center.
+  float corner = u_hz_band > 0.0 ? 0.5 : 0.0;
+  float sx = glFragCoord.x - corner, sy = glFragCoord.y + corner;
+  vec3 ray = u_hz_r * (sx - u_hz_c.x) / u_hz_c.z + u_hz_u * (sy - u_hz_c.y) / u_hz_c.w + u_hz_f;
+  if (ray.y < 0.0) { o_color = vec4(dos_colour(dos_shadow_index(u_hz_indices.z)), 1.0); return; }
+  float idx = u_hz_indices.x;
+  if (u_hz_band > 0.0 && abs(u_hz_u.y) > 1e-6) {
+    float sh = u_hz_c.y - u_hz_c.w * ((sx - u_hz_c.x) * u_hz_r.y / u_hz_c.z + u_hz_f.y) / u_hz_u.y;
+    float d = sy - sh;
+    if (d >= 0.0 && d <= u_hz_band) {
+      float c = mix(u_hz_indices.y, u_hz_indices.x, d / u_hz_band);
+      if (u_hz_smooth != 0) {
+        float e = clamp(c + 0.25, min(u_hz_indices.x, u_hz_indices.y), max(u_hz_indices.x, u_hz_indices.y)), e0 = min(floor(e), 254.0);
+        o_color = vec4(mix(dos_colour(e0), dos_colour(e0 + 1.0), e - e0), 1.0); return;
+      }
+      float shl = u_hz_c.y - u_hz_c.w * ((u_hz_x.x - u_hz_c.x) * u_hz_r.y / u_hz_c.z + u_hz_f.y) / u_hz_u.y;
+      float shr = u_hz_c.y - u_hz_c.w * ((u_hz_x.y - u_hz_c.x) * u_hz_r.y / u_hz_c.z + u_hz_f.y) / u_hz_u.y;
+      int row = int(floor(max(shl, shr) + u_hz_band - sy)), col = int(floor(sx - u_hz_x.x));
+      // MW2.EXE 0x6e703 walks from the sky edge in truncated 16.16
+      // steps, with an extra half shade on alternating pixels.
+      float step16 = trunc((u_hz_indices.y - u_hz_indices.x) * 65536.0 / u_hz_band);
+      float shade16 = u_hz_indices.x * 65536.0 + (u_hz_band - d) * step16 + 32768.0;
+      if (((row + col) & 1) == 0) shade16 += 32768.0;
+      idx = clamp(floor(shade16 / 65536.0), min(u_hz_indices.x, u_hz_indices.y), max(u_hz_indices.x, u_hz_indices.y));
+    }
+  }
+  o_color = vec4(dos_colour(idx), 1.0); return;
+}
 void main() {
   glFragCoord = vec4(gl_FragCoord.x, u_fbh - gl_FragCoord.y, gl_FragCoord.zw);
+#ifdef XR_DOS_HORIZON
+  if (u_horizon != 0) { dos_horizon(); return; }
+#else
   if (u_dos != 0 && v_pit > 0 && -v_viewpos.z < 8.0) discard;
   if(u_satellite != 0) {
     int kind=v_mapmat&61440; if(v_mapmat<0 || kind==32768 || kind==36864 || v_pit>0)discard;
@@ -533,36 +566,7 @@ void main() {
             : wc == 3 ? vec4(252.0 / 255.0, 204.0 / 255.0, 0.0, 1.0) : wc == 4 ? vec4(60.0 / 255.0, 0.0, 0.0, 1.0) : vec4(u_wire.rgb, 1.0); return; }
   if (u_shadow == 1) { o_color = vec4(0.0, 0.0, 0.0, 0.45); return; }
   if (u_shadow < 0) { o_color = vec4(1.0 / 255.0, 0.0, 0.0, 0.0); return; }
-  if (u_horizon != 0) {
-    // The DOS haze polygon walks integer screen coordinates and includes
-    // the horizon row. A backdrop with no haze uses the ray at pixel center.
-    float corner = u_hz_band > 0.0 ? 0.5 : 0.0;
-    float sx = glFragCoord.x - corner, sy = glFragCoord.y + corner;
-    vec3 ray = u_hz_r * (sx - u_hz_c.x) / u_hz_c.z + u_hz_u * (sy - u_hz_c.y) / u_hz_c.w + u_hz_f;
-    if (ray.y < 0.0) { o_color = vec4(dos_colour(dos_shadow_index(u_hz_indices.z)), 1.0); return; }
-    float idx = u_hz_indices.x;
-    if (u_hz_band > 0.0 && abs(u_hz_u.y) > 1e-6) {
-      float sh = u_hz_c.y - u_hz_c.w * ((sx - u_hz_c.x) * u_hz_r.y / u_hz_c.z + u_hz_f.y) / u_hz_u.y;
-      float d = sy - sh;
-      if (d >= 0.0 && d <= u_hz_band) {
-        float c = mix(u_hz_indices.y, u_hz_indices.x, d / u_hz_band);
-        if (u_hz_smooth != 0) {
-          float e = clamp(c + 0.25, min(u_hz_indices.x, u_hz_indices.y), max(u_hz_indices.x, u_hz_indices.y)), e0 = min(floor(e), 254.0);
-          o_color = vec4(mix(dos_colour(e0), dos_colour(e0 + 1.0), e - e0), 1.0); return;
-        }
-        float shl = u_hz_c.y - u_hz_c.w * ((u_hz_x.x - u_hz_c.x) * u_hz_r.y / u_hz_c.z + u_hz_f.y) / u_hz_u.y;
-        float shr = u_hz_c.y - u_hz_c.w * ((u_hz_x.y - u_hz_c.x) * u_hz_r.y / u_hz_c.z + u_hz_f.y) / u_hz_u.y;
-        int row = int(floor(max(shl, shr) + u_hz_band - sy)), col = int(floor(sx - u_hz_x.x));
-        // MW2.EXE 0x6e703 walks from the sky edge in truncated 16.16
-        // steps, with an extra half shade on alternating pixels.
-        float step16 = trunc((u_hz_indices.y - u_hz_indices.x) * 65536.0 / u_hz_band);
-        float shade16 = u_hz_indices.x * 65536.0 + (u_hz_band - d) * step16 + 32768.0;
-        if (((row + col) & 1) == 0) shade16 += 32768.0;
-        idx = clamp(floor(shade16 / 65536.0), min(u_hz_indices.x, u_hz_indices.y), max(u_hz_indices.x, u_hz_indices.y));
-      }
-    }
-    o_color = vec4(dos_colour(idx), 1.0); return;
-  }
+  if (u_horizon != 0) { dos_horizon(); return; }
 #if DOS_LOOK
   if (u_dos != 0) {
     int kind = int(v_color.r + 0.5); float base = floor(v_color.g + 0.5), C = floor(v_color.b + 0.5);
@@ -661,4 +665,5 @@ void main() {
   if (u_tifog.x > 0.5) ff = u_tifog.z > 0.5 ? v_tivf * glFragCoord.w : 1.0 - (u_tifog.y > 0.0 ? (u_tifog.z < -1.5 ? min(1.0, u_tifog.y / fz) : 1.0 - min(1.0, fz / u_tifog.y)) : 1.0) * u_tifog.w;
   if ((v_tif & 4) != 0) ff = 0.0;
   o_color = vec4(lit + (u_fog_color - lit) * ff, u_blend != 0 ? ta * u_alpha : u_alpha);
+#endif
 }

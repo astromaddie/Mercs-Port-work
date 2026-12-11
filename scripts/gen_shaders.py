@@ -140,21 +140,33 @@ def generate_xr_vulkan(args):
              '#ifndef MERCS_RB_XR_SHADERS_H', '#define MERCS_RB_XR_SHADERS_H', '', '#include "rb_shaders.h"', '']
     entries = []
     with tempfile.TemporaryDirectory(prefix='mercs-xr-shaders') as tmp:
-        for stage, kind in (('vert', 'vs'), ('frag', 'fs')):
-            name = 'world_dos_xr_' + kind
+        dos_xr = ['-DDOS_LOOK=1', '-DDOS_XR=1']
+        variants = [
+            ('world_dos_xr_vs', 'vert', dos_xr),
+            ('world_dos_xr_fs', 'frag', dos_xr),
+            ('world_dos_xr_nearest_fs', 'frag', [*dos_xr, '-DXR_DOS_NEAREST=1']),
+            ('world_xr_horizon_fs', 'frag', ['-DDOS_LOOK=0', '-DXR_DOS_HORIZON=1']),
+        ]
+        for name, stage, defines in variants:
             artifact = os.path.join(tmp, name + '.spv')
-            run([glslang, '-V', '--target-env', 'vulkan1.0', '-S', stage, '-DDOS_LOOK=1', '-DDOS_XR=1',
+            run([glslang, '-V', '--target-env', 'vulkan1.0', '-S', stage, *defines,
                  os.path.join(SH, 'world.' + stage), '-o', artifact])
-            run([spirv_opt, '--eliminate-dead-branches', '--eliminate-dead-functions',
+            run([spirv_opt, '-O', '--eliminate-dead-branches', '--eliminate-dead-functions',
                  '--eliminate-dead-code-aggressive', '--compact-ids', artifact, '-o', artifact])
             if shutil.which('spirv-val'):
                 run(['spirv-val', artifact])
             with open(artifact, 'rb') as f:
                 data = f.read()
             reflection = json.loads(run([spvx, artifact, '--reflect']))
-            samplers = len(reflection.get('textures', []))
-            ubos = len(reflection.get('ubos', []))
+            # The backdrop uses just the palette and the shadow mask. Retain
+            # their original slots in SDL's layout even if slot zero is unused.
+            samplers = max((r['binding'] for r in reflection.get('textures', [])), default=-1) + 1
+            ubos = max((r['binding'] for r in reflection.get('ubos', [])), default=-1) + 1
             ssbos = len(reflection.get('ssbos', []))
+            if ssbos:
+                slots = sorted(r['binding'] for r in reflection['ssbos'])
+                if slots != list(range(samplers, samplers + ssbos)):
+                    sys.exit('gen_shaders: unexpected storage bindings in ' + name)
             lines.append('static const unsigned char %s[%d] = {\n%s\n};' % (name, len(data), c_bytes(data)))
             entries.append('    {"%s", %d, %d, %d, %d, %s, sizeof %s, NULL, 0, NULL, 0},'
                            % (name, stage == 'vert', samplers, ubos, ssbos, name, name))

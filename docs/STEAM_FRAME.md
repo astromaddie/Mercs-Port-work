@@ -8,6 +8,8 @@ The selector checks the retail archive for launchable scenes. It keeps authored 
 
 Build with `make mercs-vr` using SDL3 with SDL GPU OpenXR support, plus the OpenXR SDK and loader. On an ARM64 cross-build, point `SDL3_DIR` and `OPENXR_DIR` at the matching target prefixes and set `CC=aarch64-linux-gnu-gcc`. The VR target uses its own object directory. Use a fresh build tree when changing the target architecture.
 
+For direct eye rendering on the Frame, build the bundled SDL patch with `bash scripts/build_frame_sdl.sh SDL_CHECKOUT BUILD_DIR INSTALL_PREFIX`. The script checks the pinned SDL revision before applying the patch and cross-compiles the runtime. Use this install prefix for SDL when building and packaging the game.
+
 Put `mercs-vr`, `scripts/launch_frame_vr.sh`, `libSDL3.so.0` and `libopenxr_loader.so.1` together on the Frame. Keep the retail disc files in `~/.local/share/mercs-frame-vr/game/cd/` following [FOLDER_SETUP.md](../FOLDER_SETUP.md). The original WAV tracks go under `game/music/`. You can set `MERCS_GAME_DIR` to a prepared game folder. The launcher writes its log and configuration in `~/.local/share/mercs-frame-vr/`.
 
 Register the launcher as a regular non-Steam VR shortcut using the ARM64 Steam Linux Runtime. Pass a scene code as its first launch argument to open a supported mission directly.
@@ -45,3 +47,7 @@ For cockpit timing, set `MERCS_VR=1 MERCS_VR_SMOKE=1 MERCS_VR_PERF_ONLY=1 MERCS_
 The stereo DOS shaders now fix the existing subpixel mode at build time. I got 71.5 stereo frames per second in both 72 Hz runs of BET1SCN1 at 1728 × 1728 per eye. The two builds matched all 2,985,984 pixels per eye with the same fixed starting view.
 
 I also tried separate backdrop and ground buffers for each eye in BET1SCN1. That cut the usual render pass count from nine to seven, but Turnip tiled more often. The application command buffer went from 14.39 ms to 16.58 ms at p95, and two runs fell to 68.2–68.5 stereo frames per second. I kept the faster buffer path.
+
+The Frame renderer uses separate shaders for the DOS backdrop and nearest texture filtering. With the bundled SDL build, it can also render into the OpenXR eye images and skip two full-size copies. The original copy path still works with stock SDL or when a frame needs to sample an eye target. The Frame launcher defaults to Turnip's sysmem path.
+
+I tested at 120 Hz and 1728 × 1728 per eye through the Steam shortcut, using the cockpit timing command above with BET1SCN1, BET2SCN1, and MED1SCN1. Over seconds 3 through 11 they submitted 119.75, 120.00, and 120.00 stereo frames per second. The previous build submitted 68.52 in BET1SCN1 at the same settings. Both fixed-start eye images matched the previous build across all 2,985,984 pixels per eye. The menu smoke run launched BET1SCN1, restarted it, then switched to BET2SCN1.

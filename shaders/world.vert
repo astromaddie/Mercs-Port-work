@@ -182,7 +182,8 @@ VertexOut world_vertex(int vertex_id) {
   }
   result.dkey = -1.0; result.pstart = 0;
 #if DOS_LOOK
-  if (u_dos != 0) {
+  // The generated DOS ground has no fan markers and consumes only UV and shade.
+  if (u_dos != 0 && (DOS_XR == 0 || int(a_color.r + 0.5) != 5)) {
     int vid = vertex_id, t = vid / 3, k, c, bfl = 0;
     if (abs(dos_float(vid * 13) - a_pos.x) + abs(dos_float(vid * 13 + 2) - a_pos.z) < 0.01) {
       bool first = false, last = false;

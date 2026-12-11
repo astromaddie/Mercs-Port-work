@@ -45,6 +45,7 @@ bool mercs_xr_start(mercs_xr_game *xr, struct SDL_GPUDevice *gpu);
 int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame);  /* -2 error, -1 exit, 0 idle, 1 render */
 bool mercs_xr_submit(mercs_xr_game *xr, struct SDL_GPUCommandBuffer *commands,
                    struct SDL_GPUTexture *const surfaces[MERCS_XR_SURFACES]);
+bool mercs_xr_direct_targets(mercs_xr_game *xr, struct SDL_GPUTexture *eyes[MERCS_XR_EYES]);
 bool mercs_xr_profiling(const mercs_xr_game *xr);
 void mercs_xr_encoded(mercs_xr_game *xr, uint64_t start, uint64_t elapsed, unsigned commands, size_t uploaded);
 void mercs_xr_menu(mercs_xr_game *xr, bool active);
