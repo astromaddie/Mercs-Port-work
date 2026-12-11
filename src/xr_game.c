@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #define FRAME_PROFILE "/interaction_profiles/valve/frame_controller_valve"
 #define FRAME_EXTENSION "XR_VALVE_frame_controller_interaction"
@@ -17,6 +18,50 @@ typedef struct {
 } surface;
 
 enum { EYE_SIZE = 2160, PERF_BUCKETS = 81 };
+
+enum { PERF_SAMPLES = 2048 };
+typedef enum { PERF_WAIT, PERF_RECORD, PERF_ENCODE, PERF_IMAGES, PERF_SUBMIT,
+               PERF_RELEASE, PERF_THREAD, PERF_STAGES } perf_stage;
+
+typedef struct {
+    Uint64 samples[PERF_STAGES][PERF_SAMPLES];
+    Uint64 wait, cpu_at, encode_at, encode, commands, upload_bytes;
+    XrTime first, last, nominal_period;
+    unsigned count;
+} perf_trace;
+
+static Uint64 thread_time_ns(void)
+{
+    struct timespec cpu;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu)) return 0;
+    return (Uint64)cpu.tv_sec * 1000000000u + (Uint64)cpu.tv_nsec;
+}
+
+static int compare_ns(const void *a, const void *b)
+{
+    const Uint64 x = *(const Uint64 *)a, y = *(const Uint64 *)b;
+    return (x > y) - (x < y);
+}
+
+static void print_profile(perf_trace *trace)
+{
+    if (!trace || trace->count < 2) return;
+    static const char *const stages[] = {"xr wait", "game and record", "GPU encode",
+        "swapchain wait", "queue submit", "release and end", "thread CPU"};
+    const double seconds = (double)(trace->last - trace->first) * 1e-9;
+    if (seconds > 0.0) fprintf(stderr,
+        "[vr-perf] steady window %.3f s, %u intervals, %.2f fps, nominal %.3f ms, %.0f commands/frame, %.1f KiB uploaded/frame\n",
+        seconds, trace->count - 1, (double)(trace->count - 1) / seconds,
+        (double)trace->nominal_period * 1e-6, (double)trace->commands / trace->count,
+        (double)trace->upload_bytes / (1024.0 * trace->count));
+    for (int i = 0; i < PERF_STAGES; ++i) {
+        Uint64 *values = trace->samples[i];
+        qsort(values, trace->count, sizeof *values, compare_ns);
+        fprintf(stderr, "[vr-perf] %s p50 %.3f ms p95 %.3f ms\n",
+            stages[i], (double)values[(trace->count - 1) / 2] * 1e-6,
+            (double)values[(trace->count * 95 + 99) / 100 - 1] * 1e-6);
+    }
+}
 
 struct mercs_xr_game {
     XrInstance instance;
@@ -34,8 +79,10 @@ struct mercs_xr_game {
     mercs_vr_input input;
     bool running, focused, exiting, pending, anchored, armed, smoke, logged_profile;
     bool view_recentered, focused_anchor, menu_active, menu_anchored;
-    unsigned submitted;
+    bool blank_eyes, last_eyes_blank;
+    unsigned submitted, reused_blank_eyes;
     Uint64 ready_deadline, render_begin;
+    perf_trace *profile;
     XrTime period;
     unsigned perf_count, late_frames, render_histogram[PERF_BUCKETS];
 };
@@ -57,6 +104,7 @@ mercs_xr_game *mercs_xr_new(void)
         if (!SDL_GetHint(SDL_HINT_OPENXR_LIBRARY))
             SDL_SetHint(SDL_HINT_OPENXR_LIBRARY, "libopenxr_loader.so.1");
         xr->smoke = getenv("MERCS_VR_SMOKE") != NULL;
+        if (xr->smoke && getenv("MERCS_VR_PERF_ONLY")) xr->profile = calloc(1, sizeof *xr->profile);
     }
     return xr;
 }
@@ -322,6 +370,12 @@ static XrPosef menu_pose(const mercs_xr_game *xr)
     };
 }
 
+bool mercs_xr_blank_eyes(mercs_xr_game *xr)
+{
+    xr->blank_eyes = true;
+    return xr->last_eyes_blank;
+}
+
 void mercs_xr_menu(mercs_xr_game *xr, bool active)
 {
     if (active && (!xr->menu_active || !xr->menu_anchored)) {
@@ -397,6 +451,23 @@ static bool end_frame(mercs_xr_game *xr, uint32_t count, const XrCompositionLaye
     return checked(xrEndFrame(xr->session, &end), "xrEndFrame");
 }
 
+bool mercs_xr_profiling(const mercs_xr_game *xr)
+{
+    return xr && xr->profile;
+}
+
+void mercs_xr_encoded(mercs_xr_game *xr, uint64_t start, uint64_t elapsed, unsigned commands, size_t uploaded)
+{
+    perf_trace *trace = xr->profile;
+    trace->encode_at = start;
+    trace->encode = elapsed;
+    const XrTime age = xr->state.predictedDisplayTime - xr->start_time;
+    if (age >= 3000000000 && age <= 11000000000) {
+        trace->commands += commands;
+        trace->upload_bytes += uploaded;
+    }
+}
+
 int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
 {
     if (xr->pending && !end_frame(xr, 0, NULL)) return -2;
@@ -407,7 +478,11 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
         SDL_Delay(10);
         return 0;
     }
+    xr->blank_eyes = false;
     xr->state = (XrFrameState){.type = XR_TYPE_FRAME_STATE};
+    perf_trace *trace = xr->profile;
+    if (trace) trace->cpu_at = thread_time_ns();
+    const Uint64 wait_at = trace ? SDL_GetTicksNS() : 0;
     if (!checked(xrWaitFrame(xr->session, NULL, &xr->state), "xrWaitFrame")) return -2;
     const XrResult begun = xrBeginFrame(xr->session, NULL);
     if (begun != XR_FRAME_DISCARDED && !checked(begun, "xrBeginFrame")) return -2;
@@ -418,6 +493,14 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
         fprintf(stderr, "[openxr] predicted display period %.3f ms\n", (double)xr->period * 1e-6);
     }
     xr->render_begin = SDL_GetTicksNS();
+    if (trace) {
+        trace->wait = xr->render_begin - wait_at;
+        trace->encode_at = xr->render_begin;
+        trace->encode = 0;
+        const XrDuration period = xr->state.predictedDisplayPeriod;
+        if (period > 0 && (!trace->nominal_period || period < trace->nominal_period))
+            trace->nominal_period = period;
+    }
     if (!xr->start_time) xr->start_time = now;
     const double elapsed = (double)(now - xr->start_time) * 1e-9;
     if (xr->smoke && elapsed > 12.0) return -1;
@@ -512,13 +595,27 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
     const XrCompositionLayerBaseHeader *layers[] = {
         (const XrCompositionLayerBaseHeader *)&projection, (const XrCompositionLayerBaseHeader *)&hud
     };
+    perf_trace *trace = xr->profile;
+    const Uint64 acquire_at = trace ? SDL_GetTicksNS() : 0;
+    Uint64 submit_at = 0;
     const XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     const XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
     const XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    for (int i = 0; i < MERCS_XR_EYES; ++i) {
+        const surface *target = &xr->targets[i];
+        eyes[i] = (XrCompositionLayerProjectionView){
+            .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW, .pose = xr->views[i].pose, .fov = xr->views[i].fov,
+            .subImage = {target->handle, target->rect, 0}
+        };
+    }
+    /* OpenXR samples the most recently released image. Keep the two black
+     * images in their swapchains while the menu quad continues to update. */
+    const bool reuse = xr->blank_eyes && xr->last_eyes_blank;
+    const int first = reuse ? MERCS_XR_HUD : 0;
     uint32_t indices[MERCS_XR_SURFACES];
-    int available = 0;
+    int available = first;
     bool ok = true;
-    for (int i = 0; i < MERCS_XR_SURFACES; ++i) {
+    for (int i = first; i < MERCS_XR_SURFACES; ++i) {
         const surface *target = &xr->targets[i];
         if (!surfaces[i] ||
             !checked(xrAcquireSwapchainImage(target->handle, &acquire, &indices[i]), "xrAcquireSwapchainImage") ||
@@ -527,14 +624,10 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
             break;
         }
         ++available;
-        if (i < MERCS_XR_EYES) eyes[i] = (XrCompositionLayerProjectionView){
-            .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW, .pose = xr->views[i].pose, .fov = xr->views[i].fov,
-            .subImage = {target->handle, target->rect, 0}
-        };
     }
     if (ok) {
         SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
-        for (int i = 0; i < MERCS_XR_SURFACES; ++i) {
+        for (int i = first; i < MERCS_XR_SURFACES; ++i) {
             const surface *target = &xr->targets[i];
             const SDL_GPUTextureLocation src = {.texture = surfaces[i]};
             const SDL_GPUTextureLocation dst = {.texture = target->images[indices[i]]};
@@ -546,13 +639,33 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
         /* Submit rendering and copies on the Vulkan queue owned by this XR session.
          * The runtime synchronizes its reads after this submission, per XR_KHR_vulkan_enable2.
          * All queue submissions and release/end calls stay on this thread. */
+        if (trace) submit_at = SDL_GetTicksNS();
         ok = SDL_SubmitGPUCommandBuffer(commands);
         if (!ok) fprintf(stderr, "[openxr] submit eye copies: %s\n", SDL_GetError());
     } else SDL_CancelGPUCommandBuffer(commands);
-    for (int i = 0; i < available; ++i)
+    const Uint64 release_at = trace ? SDL_GetTicksNS() : 0;
+    for (int i = first; i < available; ++i)
         if (!checked(xrReleaseSwapchainImage(xr->targets[i].handle, &release), "xrReleaseSwapchainImage")) ok = false;
     if (!end_frame(xr, ok ? 2 : 0, ok ? layers : NULL) || !ok) return false;
     ++xr->submitted;
+    xr->last_eyes_blank = xr->blank_eyes;
+    if (reuse) ++xr->reused_blank_eyes;
+    if (trace) {
+        const XrTime now = xr->state.predictedDisplayTime, age = now - xr->start_time;
+        if (age >= 3000000000 && age <= 11000000000 && trace->count < PERF_SAMPLES) {
+            const unsigned i = trace->count++;
+            if (!i) trace->first = now;
+            trace->last = now;
+            trace->samples[PERF_WAIT][i] = trace->wait;
+            trace->samples[PERF_RECORD][i] = trace->encode_at - xr->render_begin;
+            trace->samples[PERF_ENCODE][i] = trace->encode;
+            trace->samples[PERF_IMAGES][i] = submit_at - acquire_at;
+            trace->samples[PERF_SUBMIT][i] = release_at - submit_at;
+            trace->samples[PERF_RELEASE][i] = SDL_GetTicksNS() - release_at;
+            const Uint64 cpu = thread_time_ns();
+            trace->samples[PERF_THREAD][i] = cpu > trace->cpu_at ? cpu - trace->cpu_at : 0;
+        }
+    }
     if (xr->smoke) {
         const XrTime age = xr->state.predictedDisplayTime - xr->start_time;
         /* Exclude admission and readback frames from the work-time distribution. */
@@ -576,6 +689,9 @@ void mercs_xr_stop(mercs_xr_game *xr)
     if (!xr) return;
     if (xr->pending) end_frame(xr, 0, NULL);
     if (xr->gpu) SDL_WaitForGPUIdle(xr->gpu);
+    print_profile(xr->profile);
+    if (xr->smoke && xr->reused_blank_eyes)
+        fprintf(stderr, "[vr-perf] reused black eye images on %u frames\n", xr->reused_blank_eyes);
     if (xr->perf_count) {
         unsigned coverage = 0;
         for (unsigned i = 0; i < PERF_BUCKETS; ++i) {
@@ -606,5 +722,6 @@ void mercs_xr_free(mercs_xr_game *xr)
     if (!xr) return;
     /* Successful creation hands ownership of the instance to the application. */
     if (xr->gpu && xr->instance) xrDestroyInstance(xr->instance);
+    free(xr->profile);
     free(xr);
 }

@@ -1309,6 +1309,19 @@ int rb_xr_begin(mercs_vr_frame *frame)
 
 void rb_xr_menu(bool active) { mercs_xr_menu(g_xr, active); }
 
+void rb_xr_blank_eyes(const mercs_vr_frame *frame)
+{
+    if (mercs_xr_blank_eyes(g_xr)) return;
+    static const float black[] = {0, 0, 0, 1};
+    for (int i = 0; i < MERCS_XR_EYES; ++i) {
+        const mercs_vr_eye *eye = &frame->eyes[i];
+        rb_xr_target(i, eye->width, eye->height);
+        rb_viewport(0, 0, eye->width, eye->height);
+        rb_scissor(0, 0, 0, 0, 0);
+        rb_clear(black, 1, 1);
+    }
+}
+
 void rb_xr_target(int eye, int w, int h)
 {
     if (!g_eyes[eye]) g_eyes[eye] = rb_target_new(w, h, 1);
@@ -1332,10 +1345,15 @@ void rb_present(void)
         for (i = 0; i < g_ncmd; i++) { ndraw += g_cmd[i].type == C_DRAW && g_cmd[i].prog != RB_PROG_HUD; npass += g_cmd[i].type != C_DRAW && g_cmd[i].type != C_CLEAR; }
         t0 = SDL_GetPerformanceCounter();
     }
+#ifdef MERCS_OPENXR
+    const bool trace = mercs_xr_profiling(g_xr);
+    const Uint64 before = trace ? SDL_GetTicksNS() : 0;
+#endif
     cb = acquire();
     exec_list(cb);
 #ifdef MERCS_OPENXR
     if (g_xr) {
+        if (trace) mercs_xr_encoded(g_xr, before, SDL_GetTicksNS() - before, (unsigned)g_ncmd, g_upn + g_stn);
         SDL_GPUTexture *images[MERCS_XR_SURFACES];
         for (int i = 0; i < MERCS_XR_EYES; ++i) images[i] = g_eyes[i] ? g_tex[g_eyes[i]].t : NULL;
         images[MERCS_XR_HUD] = g_win_tex ? g_tex[g_win_tex].t : NULL;

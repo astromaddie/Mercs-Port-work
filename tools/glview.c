@@ -6044,13 +6044,7 @@ static void vr_draw_menu(const char *loading)
     const int w = MERCS_XR_HUD_WIDTH, h = MERCS_XR_HUD_HEIGHT;
     rb_xr_menu(true);
     rb_frame(w, h);
-    for (int i = 0; i < MERCS_XR_EYES; ++i) {
-        const mercs_vr_eye *eye = &g_vr_frame.eyes[i];
-        rb_xr_target(i, eye->width, eye->height);
-        rb_viewport(0, 0, eye->width, eye->height);
-        rb_scissor(0, 0, 0, 0, 0);
-        rb_clear(black, 1, 1);
-    }
+    rb_xr_blank_eyes(&g_vr_frame);
     rb_target(0);
     rb_viewport(0, 0, w, h);
     rb_scissor(0, 0, 0, 0, 0);

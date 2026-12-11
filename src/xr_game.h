@@ -2,6 +2,7 @@
 #define MERCS_XR_GAME_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 enum { MERCS_XR_EYES = 2, MERCS_XR_HUD = 2, MERCS_XR_SURFACES = 3 };
@@ -44,7 +45,10 @@ bool mercs_xr_start(mercs_xr_game *xr, struct SDL_GPUDevice *gpu);
 int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame);  /* -2 error, -1 exit, 0 idle, 1 render */
 bool mercs_xr_submit(mercs_xr_game *xr, struct SDL_GPUCommandBuffer *commands,
                    struct SDL_GPUTexture *const surfaces[MERCS_XR_SURFACES]);
+bool mercs_xr_profiling(const mercs_xr_game *xr);
+void mercs_xr_encoded(mercs_xr_game *xr, uint64_t start, uint64_t elapsed, unsigned commands, size_t uploaded);
 void mercs_xr_menu(mercs_xr_game *xr, bool active);
+bool mercs_xr_blank_eyes(mercs_xr_game *xr);
 void mercs_xr_stop(mercs_xr_game *xr);  /* release session and its textures before GPU device */
 void mercs_xr_free(mercs_xr_game *xr);
 

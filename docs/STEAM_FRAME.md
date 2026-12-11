@@ -37,3 +37,7 @@ Launch the retail DOS build with `--vr-missions`. Open the first briefing and la
 The Linux stereo shaders use hardware near-plane clipping. The desktop and flat-panel paths keep the original DOS span renderer. Regenerate the stereo SPIR-V with `python3 scripts/gen_shaders.py --xr-vulkan`.
 
 On the Frame at 1728 × 1728 and 72 Hz, a native OpenXR menu check completed mission launch, restart, and mission switching in one session. The steady BET1SCN1 run submitted 62 stereo frames over 12.11 seconds. A hardware-clipping prototype submitted 103 over 12.32 seconds at the same size. The capture comparison for the stereo shader split matched all 160,000 pixels per eye on the desktop smoke scene.
+
+I ran the menu smoke check through Steam at 72 Hz and 1728 × 1728 per eye. The menu reused its black eye images on 410 frames. The Turnip trace showed one render pass and one image copy on those menu frames, for the panel.
+
+For cockpit timing, set `MERCS_VR=1 MERCS_VR_SMOKE=1 MERCS_VR_PERF_ONLY=1 MERCS_VR_PRACTICE=1` and launch `--mission BET1SCN1 --edition dos`. At the same display settings, two runs through Steam delivered 67.2 to 68.6 stereo frames per second from seconds 3 through 11. The timing log includes the actual submission rate and the p50 and p95 work for each stage.
