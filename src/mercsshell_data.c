@@ -260,6 +260,17 @@ bad:
     free(chunks); prj_record_free(&r); return -1;
 }
 
+int mercs_shell_briefing(prj_archive *a, const char *scene, char *out, size_t capacity)
+{
+    char raw[MERCS_SHELL_TEXT];
+    if (!capacity) return -1;
+    if (briefing_read(a, scene, "Pilot", out, capacity, raw, sizeof raw, NULL, 0)) {
+        out[0] = 0;
+        return -1;
+    }
+    return 0;
+}
+
 static int mission_check(prj_archive *a, const char *scene, char *error, size_t n)
 { return mercs_shell_scene_player(a, scene, NULL, error, n) < 0 ? -1 : 0; }
 

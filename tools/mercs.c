@@ -21,6 +21,9 @@
 #include "shelldb.h"
 #include "mercspicker.h"
 #include "mercsshell.h"
+#ifdef MERCS_OPENXR
+#include "xr_menus.h"
+#endif
 #include "mercsexchange.h"
 #include "mercsstore.h"
 #include "mercsshell_data.h"
@@ -261,6 +264,11 @@ static int SDLCALL mercs_app_main(int argc, char **argv)
 {
     const char *game = NULL, *scene = NULL, *edition = NULL, *return_token = NULL, *instant_token = NULL;
     int list = 0, inspect = 0, i, ed, gui, resolved, rc = 1;
+#ifdef MERCS_OPENXR
+    int vr_menu = 0;
+#else
+    const int vr_menu = 0;
+#endif
     portcfg cfg;
     char models[PORTCFG_PATH], textures[PORTCFG_PATH], kind[PORTCFG_PATH];
     char sky[PORTCFG_PATH], fog[PORTCFG_PATH], save[PORTCFG_PATH + 32], err[PORTCFG_PATH + 500];
@@ -277,6 +285,9 @@ static int SDLCALL mercs_app_main(int argc, char **argv)
     }   /* (the originals never check a record's checksum: a copy with stale ones still plays) */
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) { usage(argv[0]); return 0; }
+#ifdef MERCS_OPENXR
+        else if (strcmp(argv[i], "--vr-missions") == 0) vr_menu = 1;
+#endif
         else if (strcmp(argv[i], "--list") == 0) list = 1;
         else if (strcmp(argv[i], "--inspect") == 0) inspect = 1;
         else if (strcmp(argv[i], "--mission") == 0 && i + 1 < argc) scene = argv[++i];
@@ -297,7 +308,9 @@ static int SDLCALL mercs_app_main(int argc, char **argv)
     if (edition && portcfg_mercs_parse(edition) < 0) {
         fprintf(stderr, "Edition must be dos, direct3d or 3dfx.\n"); return 2;
     }
-    gui = !list && !scene;
+    if (vr_menu && (scene || list || inspect || return_token || instant_token ||
+                    (edition && strcasecmp(edition, "dos")))) return 2;
+    gui = !list && !scene && !vr_menu;
     if (mercs_executable_path(argv[0], exe, sizeof exe) != 0) {
         if (gui) mercs_gui_error("The application could not determine its location. Move it to a local folder and open it again.");
         else perror("Cannot locate the Mercenaries executable");
@@ -386,6 +399,17 @@ static int SDLCALL mercs_app_main(int argc, char **argv)
     }
     if (set_paths(&cfg, save, edition, sky, fog, 0) != 0) { perror("Cannot set Mercenaries data paths"); prj_close(archive); return 1; }
     if (list) { rc = list_missions(archive); prj_close(archive); return rc; }
+#ifdef MERCS_OPENXR
+    if (vr_menu) {
+        prj_close(archive);
+        if (setenv("MERCS_VR", "1", 1) || start_writes(&cfg, ed, save, sizeof save, sky, fog)) {
+            perror("Cannot prepare Mercenaries VR");
+            return 1;
+        }
+        char *args[] = {exe, models, textures, kind, "@", "", NULL};
+        return mercs_sim_main(6, args);
+    }
+#endif
     if(instant_token) {
         mercs_instant_launch *launch=calloc(1,sizeof *launch);
         if(!launch||mercs_instant_read(save,instant_token,edition,launch,err,sizeof err)||
@@ -393,7 +417,19 @@ static int SDLCALL mercs_app_main(int argc, char **argv)
             fprintf(stderr,"%s\n",launch?err:"Could not allocate Instant Action launch.");free(launch);prj_close(archive);return 1;
         }
         free(launch);
-    } else if(prepare_generated_launch(&cfg,save,scene,edition,return_token,archive,err,sizeof err)) {
+    }
+#ifdef MERCS_OPENXR
+    else if (ed == PORTCFG_ED_DOS && getenv("MERCS_VR") && getenv("MERCS_VR_PRACTICE") && !return_token && !inspect) {
+        const int player = mercs_shell_scene_player(archive, scene, NULL, err, sizeof err);
+        const mercs_vr_mission mission = {.needs_roster = player == 0};
+        if (player < 0 || mercs_vr_prepare_mission(archive, &mission)) {
+            fprintf(stderr, "%s\n", player < 0 ? err : "Cannot prepare the practice roster.");
+            prj_close(archive);
+            return 1;
+        }
+    }
+#endif
+    else if(prepare_generated_launch(&cfg,save,scene,edition,return_token,archive,err,sizeof err)) {
         fprintf(stderr,"%s\n",err);prj_close(archive);return 1;
     }
     rc = 1;

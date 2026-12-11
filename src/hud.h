@@ -100,6 +100,7 @@ void hud_clip_off(hud *h);
  * u32 width + width x height bytes). Returns 0 on success. */
 int  hud_font_load(hud *h, prj_archive *a, const char *name);
 /* Draw text with its top-left at virtual (x, y), tinted. Returns the width in virtual units. */
+void hud_text_scale(hud *h, float scale);  /* reset by hud_begin */
 float hud_text(hud *h, float x, float y, const char *str, const float rgba[4]);
 /* Width of text in virtual units (as hud_text would draw it). */
 float hud_text_width(hud *h, const char *str);

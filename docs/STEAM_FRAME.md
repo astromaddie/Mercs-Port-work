@@ -1,26 +1,33 @@
 # Steam Frame VR missions
 
-The Linux OpenXR build enters a retail DOS mission with headset tracking and Frame controller input. It draws the cockpit and world from each eye after one simulation update. The mission HUD and pause menu use a seated panel. The desktop build has the career shell.
+The Linux OpenXR build opens Mission Select. Choose an original DOS mission, read its briefing, and launch it from the same headset session. The cockpit and world are drawn from both eyes after one simulation update. The mission HUD and menus sit on a seated panel.
+
+The selector checks the retail archive for launchable scenes. It keeps authored player mechs and uses a stock Stalker where a scene expects the shell to provide a roster. That roster lives in memory. The desktop career uses its own saves and equipment.
 
 ## Build and install
 
-Build with `make mercs-vr` using the SDL3 headers and library with SDL GPU OpenXR support, plus the OpenXR SDK and loader. On an ARM64 cross-build, point `SDL3_DIR` and `OPENXR_DIR` at the matching target prefixes and set `CC=aarch64-linux-gnu-gcc`. The VR target uses its own object directory. Use a fresh build tree when changing the target architecture.
+Build with `make mercs-vr` using SDL3 with SDL GPU OpenXR support, plus the OpenXR SDK and loader. On an ARM64 cross-build, point `SDL3_DIR` and `OPENXR_DIR` at the matching target prefixes and set `CC=aarch64-linux-gnu-gcc`. The VR target uses its own object directory. Use a fresh build tree when changing the target architecture.
 
-Put `mercs-vr`, `scripts/launch_frame_vr.sh`, `libSDL3.so.0` and `libopenxr_loader.so.1` together on the Frame. Keep the retail disc files in `~/.local/share/mercs-frame-vr/game/cd/` following [FOLDER_SETUP.md](../FOLDER_SETUP.md). You can also set `MERCS_GAME_DIR` to a prepared game folder. The launcher writes its log and port configuration in `~/.local/share/mercs-frame-vr/`.
+Put `mercs-vr`, `scripts/launch_frame_vr.sh`, `libSDL3.so.0` and `libopenxr_loader.so.1` together on the Frame. Keep the retail disc files in `~/.local/share/mercs-frame-vr/game/cd/` following [FOLDER_SETUP.md](../FOLDER_SETUP.md). The original WAV tracks go under `game/music/`. You can set `MERCS_GAME_DIR` to a prepared game folder. The launcher writes its log and configuration in `~/.local/share/mercs-frame-vr/`.
 
-Register the launcher as a regular non-Steam VR shortcut using the ARM64 Steam Linux Runtime. The launcher opens `MCC4SCN1` by default. Pass a different scene code as the first launch argument to fly that mission.
+Register the launcher as a regular non-Steam VR shortcut using the ARM64 Steam Linux Runtime. Pass a scene code as its first launch argument to open a supported mission directly.
 
 ## Frame controls
 
-| Control | Action |
+| Control | Flight |
 | --- | --- |
-| Left stick | Throttle and turn |
-| Right stick | Aim the torso |
-| Right trigger / left trigger | Fire weapon / fire group |
+| Left Stick | Throttle and turn |
+| Right Stick | Aim the torso |
+| Right Trigger / Left Trigger | Fire weapon / fire group |
 | A / X | Jump jets / next weapon |
-| Y / right bumper | Target at reticle / inspect target |
-| Left bumper | Next weapon group |
-| D-pad right / left / up | Next nav point / clear target / toggle objectives |
-| Right menu | Open or close the pause menu |
-| D-pad / A / B in the menu | Move or change a setting / select / back |
-| Hold left View | Recenter the seated view |
+| Y / D-Pad Left | Next target / previous target |
+| Right Bumper / Left Bumper | Inspect target / next weapon group |
+| D-Pad Right / Up | Next nav point / toggle objectives |
+| Right Menu | Open or close the pause menu |
+| Hold Left View | Recenter the seated view |
+
+In Mission Select, D-pad up and down moves a row and left and right moves a page. A opens the briefing, then launches it. You can also point at a row or button and pull the right trigger. B or a short View press goes back. The pause panel has Resume Mission, Restart Mission, Mission Select, and Game Options.
+
+## Menu and restart check
+
+Launch the retail DOS build with `--vr-missions`. Open the first briefing and launch it, then pause and select Restart Mission. Open Mission Select and launch the second scene. Each launch should log the scene with a simulation clock of 0 ms. For unattended diagnostics set `MERCS_VR_SMOKE=1 MERCS_VR_MENU_SMOKE=1 MERCS_VR_PERF_ONLY=1` before launching this build. The scripted run makes the same transitions and logs the submitted stereo frames.

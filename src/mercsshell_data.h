@@ -15,6 +15,8 @@
 #define MERCS_SHELL_MAX_MISSIONS 10
 #define MERCS_SHELL_TEXT 8192
 #define MERCS_SHELL_TRAINING_MECHS 3
+
+int mercs_shell_briefing(prj_archive *archive, const char *scene, char *out, size_t capacity);
 /* Original owned lists are dynamically sized. Use the codec's explicit
  * corruption/resource bound, not the former arbitrary 32-mech fleet cap.
  * Shell states are heap objects; do not allocate this structure on a stack. */

@@ -115,7 +115,7 @@ else
   OPENXR_LIBS ?= $(shell $(PKG_CONFIG) --libs openxr)
 endif
 MERCS_VR_CFLAGS = $(MERCS_SDL_CFLAGS) $(OPENXR_CFLAGS) -DMERCS_OPENXR
-MERCS_VR_OBJ = $(patsubst %.c,build/mercs-vr/%.o,$(sort $(MERCS_SRC) src/xr_game.c))
+MERCS_VR_OBJ = $(patsubst %.c,build/mercs-vr/%.o,$(sort $(MERCS_SRC) src/xr_game.c src/xr_menus.c src/xr_catalog.c))
 mercs-vr: $(MERCS_VR_OBJ) build/mercs-vr/sim.o build/miniaudio.o
 	$(CC) $(CFLAGS) $^ -o $@ $(SDL3_LIBS) $(OPENXR_LIBS) $(LDLIBS) $(DLLIB)
 

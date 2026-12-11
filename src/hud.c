@@ -18,6 +18,7 @@ struct hud_s {
     uint8_t pal[256][3];
     int    have_pal, vw, vh;
     float  ox, k, ky;      /* 4:3 area: left edge (px) and px per virtual unit across (k) and down (ky) */
+    float  text_scale;
     float  ox0;            /* ox as hud_begin set it (hud_side moves ox to a window edge and back) */
     float  n;              /* screen pixels per sprite pixel: 1, or lines / 768 above 768 lines (the K set at the
                             * size it has at 1024 x 768, its Scale3x texture filtered linearly) */
@@ -248,6 +249,7 @@ void hud_begin(hud *h, int w, int hp)
     rb_program(RB_PROG_HUD);
     memcpy(h->U.u_flash, h->flash, sizeof h->flash);
     h->vw = w; h->vh = hp;
+    h->text_scale = 1.0f;
     h->k = (float)hp * 4.0f / 3.0f / 640.0f;
     if ((float)w < (float)hp * 4.0f / 3.0f) h->k = (float)w / 640.0f;
     h->ox = h->ox0 = ((float)w - 640.0f * h->k) * 0.5f;
@@ -561,8 +563,11 @@ static float font_scale(const hud *h)
     float r = floorf(h->n + 0.5f);
     if (r < 1.0f) r = 1.0f;
     /* within 15 % of a whole multiple: that multiple (pixel-exact); otherwise the true scale, sampled sharp bilinear */
-    return fabsf(h->n - r) <= 0.15f * h->n ? r : h->n;
+    const float base = fabsf(h->n - r) <= 0.15f * h->n ? r : h->n;
+    return h->text_scale > 0.0f ? base * h->text_scale : base;
 }
+
+void hud_text_scale(hud *h, float scale) { h->text_scale = scale; }
 
 float hud_text(hud *h, float x, float y, const char *str, const float rgba[4])
 {

@@ -45,6 +45,9 @@
 #include "mercsoptions.h"
 #include "mercsparticles.h"
 #include "inputmap.h"
+#ifdef MERCS_OPENXR
+#include "xr_menus.h"
+#endif
 #include "inputmap_defaults.h"
 #include "msim.h"
 #include "mercsbridge.h"
@@ -186,6 +189,11 @@ static int dbg_keys(void) { static int v = -1; if (v < 0) v = getenv("MERCS_DEBU
 #ifdef MERCS_OPENXR
 static bool g_vr;
 static mercs_vr_frame g_vr_frame;
+static mercs_vr_menu g_vr_menu;
+static hud *g_vr_canvas;
+static bool g_vr_practice;
+static bool g_vr_rearm;
+static char g_vr_scene[16];
 static bool vr_held(mercs_vr_button button)
 {
     return g_vr && g_vr_frame.focused && g_vr_frame.input.held[button];
@@ -1265,6 +1273,8 @@ static int player_systems_online(void)
     const combat_unit *u = &g_sim.player_unit;
     return g_sim_ok && !u->offline && !u->shutdown && !u->destroyed && !u->intact_out;
 }
+static int g_intro_frames;
+static int32_t g_intro_fade_at;
 static float g_fade_level = 1.0f;   /* the opening palette fade: 0 black .. 1 done (see the frame end) */
 static int   g_voice_off;   /* the VOICE slider at 0: the outcome is shown as text instead (0x10031440) */
 static int   g_radio_waiting;   /* mission radio lines queued, not yet playing (the voice queue lets them go first) */
@@ -4403,6 +4413,7 @@ static void load_view_far(prj_archive *ma, const char *scene)
 static int load(glr *r, prj_archive *ma, prj_archive *ta, int ati, const char *rec, const char *mission, int camo, int clan)
 {
     mech3d m;
+    glr_flush_textures(r);   /* Animated slots can still point into the scene being freed. */
     glr_set_mercs_ground(r,NULL,NULL);
     mission_radio_reset();
     g_snd_ok = 0; g_snd_pit = 1;   /* no camera yet: the sounds hear the cockpit eye (snd_listener) */
@@ -6027,13 +6038,93 @@ static glr_vr_camera vr_camera(const mercs_vr_eye *eye, const float anchor[3], f
     return camera;
 }
 
+static void vr_draw_menu(const char *loading)
+{
+    static const float black[4] = {0, 0, 0, 1};
+    const int w = MERCS_XR_HUD_WIDTH, h = MERCS_XR_HUD_HEIGHT;
+    rb_xr_menu(true);
+    rb_frame(w, h);
+    for (int i = 0; i < MERCS_XR_EYES; ++i) {
+        const mercs_vr_eye *eye = &g_vr_frame.eyes[i];
+        rb_xr_target(i, eye->width, eye->height);
+        rb_viewport(0, 0, eye->width, eye->height);
+        rb_scissor(0, 0, 0, 0, 0);
+        rb_clear(black, 1, 1);
+    }
+    rb_target(0);
+    rb_viewport(0, 0, w, h);
+    rb_scissor(0, 0, 0, 0, 0);
+    rb_clear(black, 1, 1);
+    hud_begin(g_vr_canvas, w, h);
+    mercs_vr_menu_draw(&g_vr_menu, g_vr_canvas, &g_vr_frame.input, loading);
+    hud_end(g_vr_canvas);
+    rb_present();
+}
+
+static int vr_load_mission(glr *r, prj_archive *ma, prj_archive *ta, int ati, const char *rec,
+                           const char *chosen, int camo, int clan)
+{
+    const mercs_vr_mission *entry = mercs_vr_menu_find(&g_vr_menu, chosen);
+    if (mercs_vr_prepare_mission(ma, entry)) return -1;
+    music_stop();
+    sfx_stop_loops(g_sfx);
+    sfx_stop_voice(g_sfx, -1);
+    g_results_written = g_results_error = g_mm_quit = g_mm_flee = 0;
+    g_paused = g_satmap = g_show_objectives = g_fire_was = g_autopilot = 0;
+    g_tgt_sel = g_tgt_thing = g_nav_sel = g_cc_page = -1;
+    memset(g_nav_seen, 0, sizeof g_nav_seen);
+    g_frame_no = g_camode = g_intro_frames = g_intro_fade_at = 0;
+    g_fade_level = getenv("MERCS_NO_STARTUP") ? 1.0f : 0.0f;
+    g_drop_gone = -1;
+    memset(g_msg_line, 0, sizeof g_msg_line);
+    g_cockpit = g_pilot = 1;
+    g_eye_pan = g_eye_tilt = 0.0f;
+    g_zoom = 1.0f;
+    snprintf(g_vr_scene, sizeof g_vr_scene, "%s", entry->scene);
+    if (load(r, ma, ta, ati, rec, g_vr_scene, camo, clan) || !g_sim_ok || !g_pl_ok) return -1;
+    g_vr_menu.page = MERCS_VR_FLIGHT;
+    g_vr_menu.can_resume = true;
+    g_vr_rearm = true;
+    rb_xr_menu(false);
+    fprintf(stderr, "[openxr] mission loaded %s (clock %d ms)\n", g_vr_scene, g_sim.now);
+    return 0;
+}
+
+static void vr_target_step(int direction)
+{
+    int next;
+    g_tgt_any = 0;
+    const int have = target_walk(direction, -1, &next, 1);
+    g_tgt_sel = g_tgt_thing = g_nav_sel = -1;
+    if (have) {
+        if (next < g_actor_count) g_tgt_sel = next;
+        else g_tgt_thing = next - g_actor_count;
+    }
+}
+
+static void vr_menu_smoke(void)
+{
+    static unsigned next;
+    static const struct { float at; mercs_vr_button button; } steps[] = {
+        {0.8f, VR_JUMP}, {1.5f, VR_JUMP}, {3.5f, VR_MENU}, {4.1f, VR_DOWN},
+        {4.8f, VR_JUMP}, {7.0f, VR_MENU}, {7.5f, VR_DOWN}, {7.9f, VR_DOWN},
+        {8.4f, VR_JUMP}, {8.9f, VR_DOWN}, {9.4f, VR_JUMP}, {9.9f, VR_JUMP},
+    };
+    if (next >= sizeof steps / sizeof steps[0] || g_vr_frame.elapsed < steps[next].at) return;
+    g_vr_frame.input.pressed[steps[next].button] = true;
+    fprintf(stderr, "[openxr] menu smoke step %u, page %d\n", next, g_vr_menu.page);
+    ++next;
+}
+
 static void vr_mission_input(void)
 {
     mercs_vr_input *in = &g_vr_frame.input;
     if (!g_vr_frame.focused) return;
     if (in->pressed[VR_MENU]) {
         if (g_mm_depth) mm_close_all();
+        else if (g_vr_practice) mercs_vr_menu_pause(&g_vr_menu);
         else mm_open();
+        g_vr_rearm = true;
         in->held[VR_FIRE] = in->held[VR_GROUP_FIRE] = in->held[VR_JUMP] = false;
         return;
     }
@@ -6047,10 +6138,19 @@ static void vr_mission_input(void)
         in->held[VR_FIRE] = in->held[VR_GROUP_FIRE] = in->held[VR_JUMP] = false;
         return;
     }
-    if (in->pressed[VR_TARGET]) target_at_reticle();
-    if (in->pressed[VR_PREV_TARGET]) g_tgt_sel = -1;
+    if (g_vr_rearm) {
+        if (in->move_x == 0.0f && in->move_y == 0.0f && in->aim_x == 0.0f && in->aim_y == 0.0f &&
+            !in->held[VR_FIRE] && !in->held[VR_GROUP_FIRE] && !in->held[VR_JUMP]) g_vr_rearm = false;
+        *in = (mercs_vr_input){0};
+        return;
+    }
+    if (in->pressed[VR_TARGET]) vr_target_step(1);
+    if (in->pressed[VR_PREV_TARGET]) vr_target_step(-1);
     if (in->pressed[VR_INSPECT]) inspect_now();
-    if (in->pressed[VR_NAV] && g_sim.nav_count > 0) g_nav_sel = nav_step(g_nav_sel, 1);
+    if (in->pressed[VR_NAV] && g_sim.nav_count > 0) {
+        g_nav_sel = nav_step(g_nav_sel, 1);
+        g_tgt_sel = g_tgt_thing = -1;
+    }
     if (in->pressed[VR_WEAPON] && g_sim.player_unit.weapon_count > 0)
         g_sel_weapon = mercs_weapon_next(&g_sim.player_unit, g_sel_weapon, 0, 0);
     if (in->pressed[VR_GROUP])
@@ -6076,6 +6176,12 @@ static void vr_draw_world(glr *r, const glr_view *v, int w, int h)
             const glr_vr_camera camera = vr_camera(eye, v->eye, v->look_yaw);
             view.vr_camera = &camera;
             glr_draw(r, &view, eye->width, eye->height);
+            if (g_hud && g_fade_level < 1.0f) {
+                const float fade[4] = {0, 0, 0, 1.0f - g_fade_level};
+                hud_begin_stretched(g_hud, eye->width, eye->height);
+                hud_rect(g_hud, 0, 0, 640, 480, fade);
+                hud_end(g_hud);
+            }
         }
     }
     rb_target(0);
@@ -6115,6 +6221,8 @@ int main(int argc, char **argv)
     ati = strcmp(argv[3], "ati") == 0 ? 1 : strcmp(argv[3], "pvr") == 0 ? 2 : strcmp(argv[3], "dos") == 0 ? 3 : strcmp(argv[3], "mga") == 0 ? 4 : strcmp(argv[3], "mercs16") == 0 ? 5 : 0;
 #ifdef MERCS_OPENXR
     g_vr = getenv("MERCS_VR") != NULL;
+    g_vr_practice = g_vr && (!mission[0] || getenv("MERCS_VR_PRACTICE")) &&
+                    !getenv("MERCS_RETURN_TOKEN");
     if (g_vr && (ati != 3 || rec[0] != '@')) {
         fprintf(stderr, "OpenXR requires a retail DOS mission.\n");
         prj_close(ma);
@@ -6337,7 +6445,7 @@ int main(int argc, char **argv)
                    PORTCFG_ED_NAME[g_edition], ati == 3 ? "dos" : "mercs16", argv[1], getenv("MERCS_SKYGND") ? getenv("MERCS_SKYGND") : "none");
     }
     r = glr_create();
-    if (!r || load(r, ma, ta, ati, rec, mission, camo, clan) != 0) {
+    if (!r || (mission[0] && load(r, ma, ta, ati, rec, mission, camo, clan) != 0)) {
         if (r) glr_destroy(r);
         rb_quit();
         SDL_DestroyWindow(win);
@@ -6346,6 +6454,25 @@ int main(int argc, char **argv)
         prj_close(ta);
         return 1;
     }
+#ifdef MERCS_OPENXR
+    if (g_vr_practice) {
+        g_vr_canvas = hud_create(ma);
+        if (!g_vr_canvas || (hud_font_load(g_vr_canvas, ma, "BASE6X7K") &&
+                            hud_font_load(g_vr_canvas, ma, "BASE6X76")) ||
+            mercs_vr_menu_init(&g_vr_menu, ma, mission, !mission[0])) {
+            fprintf(stderr, "Could not build the Mercenaries VR mission menu.\n");
+            hud_destroy(g_vr_canvas);
+            glr_destroy(r);
+            rb_quit();
+            SDL_DestroyWindow(win);
+            SDL_Quit();
+            prj_close(ma);
+            prj_close(ta);
+            return 1;
+        }
+        fprintf(stderr, "[openxr] mission catalog: %d scenes\n", g_vr_menu.catalog.count);
+    }
+#endif
     g_sfx = sfx_create(ma);   /* NULL without an audio device: silent */
     sfx_set_world(g_sfx, g_sim.sound_range_m, g_edition == PORTCFG_ED_DOS ? 182 : 181);
     if (g_world && g_sim_ok && !g_drop_tex) music_start(g_sim.music_track);   /* the mission was loaded before the mixer existed (with the drop screen: as it fades) */
@@ -6385,6 +6512,39 @@ int main(int argc, char **argv)
             }
             if (!ready) {
                 if (g_sfx) sfx_pause(g_sfx, 1);
+                continue;
+            }
+            if (g_vr_practice && g_vr_frame.smoke && getenv("MERCS_VR_MENU_SMOKE")) vr_menu_smoke();
+            if (g_vr_practice && g_vr_menu.page == MERCS_VR_FLIGHT && g_sim_ok && g_sim.over) {
+                const char *outcome = msim_outcome_text(&g_sim);
+                mercs_vr_menu_result(&g_vr_menu, g_sim.outcome == 2 ? "Mission Successful" :
+                                    g_sim.outcome == 4 ? "Mission Time Exceeded" : outcome ? "Mission Failed" : "Mission Ended");
+            }
+            if (g_vr_practice && g_vr_menu.page == MERCS_VR_FLIGHT &&
+                g_vr_frame.input.pressed[VR_MENU] && !g_mm_depth) {
+                mercs_vr_menu_pause(&g_vr_menu);
+                g_vr_frame.input.pressed[VR_MENU] = false;
+            }
+            if (g_vr_practice && g_vr_menu.page != MERCS_VR_FLIGHT) {
+                if (g_sfx) sfx_pause(g_sfx, 1);
+                const char *chosen = NULL;
+                mercs_vr_menu_action action = g_vr_frame.focused ?
+                    mercs_vr_menu_input(&g_vr_menu, ma, &g_vr_frame.input, mission, &chosen) : MERCS_VR_WAIT;
+                if (action == MERCS_VR_LAUNCH && chosen) {
+                    vr_draw_menu(chosen);
+                    if (vr_load_mission(r, ma, ta, ati, rec, chosen, camo, clan)) {
+                        fprintf(stderr, "[openxr] could not load %s\n", chosen);
+                        mercs_vr_menu_result(&g_vr_menu, "Mission Could Not Load");
+                    } else mission = g_vr_scene;
+                } else {
+                    vr_draw_menu(NULL);
+                    if (action == MERCS_VR_RESUME || action == MERCS_VR_OPTIONS) {
+                        g_vr_menu.page = MERCS_VR_FLIGHT;
+                        g_vr_rearm = true;
+                        rb_xr_menu(false);
+                        if (action == MERCS_VR_OPTIONS) mm_open();
+                    }
+                }
                 continue;
             }
             vr_mission_input();
@@ -8393,7 +8553,11 @@ int main(int argc, char **argv)
         if (g_sim_ok && g_world && g_sim.over && g_tex_kind == 3 && g_exit_fade_t0 < 0 && !getenv("MERCS_NO_EXIT_FADE")
             && !(g_sim.dos_end && g_sim.dos_exiting && !g_sim.player_unit.ejected))
             g_exit_fade_t0 = g_sim.now;
-        if (g_sim_ok && g_world && g_sim.over && exit_fade_level(NULL) >= 1.0f) {   /* the mission has ended: results for the shell, then leave */
+        if (g_sim_ok && g_world && g_sim.over && exit_fade_level(NULL) >= 1.0f
+#ifdef MERCS_OPENXR
+            && !g_vr_practice
+#endif
+        ) {   /* the mission has ended: results for the shell, then leave */
             test_dump("over");   /* TEST hook */
             write_results();
             running = 0;
@@ -9633,26 +9797,24 @@ int main(int argc, char **argv)
              * frame: the original's count is for its own frame rate, and at the port's frame rates a frame of under one
              * tick (above 182 fps) gave 10 steps and a frame that ran no simulation step 20 - the fade was over in a
              * tenth of a second and the mission seemed to start at full brightness (GitHub report, macOS) */
-            static int frame;
-            static int32_t t3;
             float level;
             /* DOSBox's Instant Action drop: the fade starts 1.55 s of mission time in (the drop screen's fade-out and
              * the first, slow frames run on the mission clock - see g_drop_over); not before the third frame */
-            if (!g_drop_over) frame++;
+            if (!g_drop_over) g_intro_frames++;
             /* and never before 0.44 s after the drop screen has gone (DOSBox: 15.46 -> 15.9 s black): the fade comes after
              * the "Synchronizing" picture, whatever the first frames cost (GitHub: "a second too quickly") */
-            if (frame == 3 && !t3) {
+            if (g_intro_frames == 3 && !g_intro_fade_at) {
                 int32_t at = g_sim.now > 1550 ? g_sim.now : 1550;
                 if (g_drop_gone >= 0 && at < g_drop_gone + 440) at = g_drop_gone + 440;
-                t3 = at;
+                g_intro_fade_at = at;
             }
-            if (t3 && g_drop_gone >= 0 && t3 < g_drop_gone + 440) t3 = g_drop_gone + 440;   /* (frame 3 came under the drop screen) */
+            if (g_intro_fade_at && g_drop_gone >= 0 && g_intro_fade_at < g_drop_gone + 440) g_intro_fade_at = g_drop_gone + 440;   /* (frame 3 came under the drop screen) */
             /* and with the drop-in held for the start-up voice (drop_hold): 1.55 s after the fall begins */
-            if (t3 && g_drop_holding) t3 = g_sim.now + 1550;
-            else if (t3 && g_drop_release >= 0 && t3 < g_drop_release + 1550) t3 = g_drop_release + 1550;
-            level = frame <= 3 || g_sim.now < t3 ? 0.0f : (float)(g_sim.now - t3) * 0.182f / 362.0f;
+            if (g_intro_fade_at && g_drop_holding) g_intro_fade_at = g_sim.now + 1550;
+            else if (g_intro_fade_at && g_drop_release >= 0 && g_intro_fade_at < g_drop_release + 1550) g_intro_fade_at = g_drop_release + 1550;
+            level = g_intro_frames <= 3 || g_sim.now < g_intro_fade_at ? 0.0f : (float)(g_sim.now - g_intro_fade_at) * 0.182f / 362.0f;
             g_fade_level = level > 1.0f ? 1.0f : level;
-            if (level < 1.0f) {
+            if (level < 1.0f && !g_vr) {
                 int fw = g_out_w, fh = g_out_h;
                 float blk[4] = {0, 0, 0, 0};
                 blk[3] = 1.0f - level;
@@ -9759,6 +9921,10 @@ int main(int argc, char **argv)
     if (g_plpit_ok) { mech3d_free(&g_plpit); g_plpit_ok = 0; }
     sfx_destroy(g_sfx);
     free(g_training_pcm);
+#ifdef MERCS_OPENXR
+    mercs_vr_menu_destroy(&g_vr_menu);
+    hud_destroy(g_vr_canvas);
+#endif
     glr_destroy(r);
     syskeys_update(win, 0);   /* the system's shortcuts back (atexit too, for the other ways out) */
     rb_quit();
