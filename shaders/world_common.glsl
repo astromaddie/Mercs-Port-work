@@ -56,6 +56,11 @@ layout(std140, set = UBO_SET, binding = 0) uniform WorldFrame {
     ivec4 u_pit_rank4[128];   // u_pit_rank[512] (GLR_PIT_MAX), four to an ivec4
 };
 
+// The stereo pipeline is selected only for the subpixel DOS mode.
+#if DOS_XR
+#define u_dos 2
+#endif
+
 layout(std140, set = UBO_SET, binding = 1) uniform WorldDraw {
     vec4  u_wire;
     vec4  u_mono;
