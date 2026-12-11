@@ -60,15 +60,18 @@ vec3 ti_light(vec3 nn) {
     
 
 vec3 dos_colour(float idx) { return texture(u_dos_tab, vec2((idx + 0.5) / 256.0, 16.5 / 17.0)).rgb; }
-float dos_shadow_index(float idx) {
-  if (u_shadow < 2) return idx;
+int dos_shadow_count() {
+  if (u_shadow < 2) return 0;
   // The mask records how many projected polygons cover each pixel.
   // Each one applies the same LUMA row to the index already there.
   ivec2 offset = ivec2(u_vpo.x, u_fbh - u_vpo.y - u_vp.y);
   ivec2 size = textureSize(u_ptab, 0);
   ivec2 xy = ivec2(gl_FragCoord.xy) - offset + ivec2(0, size.y - int(u_vp.y));
   xy = clamp(xy, ivec2(0), size - 1);
-  int count = int(texelFetch(u_ptab, xy, 0).r * 255.0 + 0.5);
+  return int(texelFetch(u_ptab, xy, 0).r * 255.0 + 0.5);
+}
+float dos_shadow_index(float idx, int count) {
+  if (u_shadow < 2) return idx;
   if (u_shadow == 2) return count > 0 ? 0.0 : idx;   /* DOS inset shadow fill, 0x50938 */
   int index = int(idx);
   for (int i = 0; i < count; i++) {
@@ -78,6 +81,7 @@ float dos_shadow_index(float idx) {
   }
   return float(index);
 }
+float dos_shadow_index(float idx) { return dos_shadow_index(idx, dos_shadow_count()); }
 #if DOS_LOOK
 vec4 dos_texture_tap(vec2 uv, float lev, bool keyed) {
   vec4 t = textureLod(u_tex, uv, 0.0); float idx = floor(t.r * 255.0 + 0.5);
@@ -517,8 +521,16 @@ void dos_ground() {
   float sh = clamp(floor(v_color.g * glFragCoord.w + dos_level_dither() + 0.00001), 0.0, 15.0);
   if (u_dos_texture_linear != 0) { o_color = vec4(dos_texture_filtered(v_uv, sh, false).rgb, 1.0); return; }
   float tx = floor(texture(u_tex, v_uv).r * 255.0 + 0.5);
+#ifdef XR_DOS_GROUND
+  vec4 luma = texelFetch(u_dos_tab, ivec2(int(tx), int(sh)), 0);
+  int covers = dos_shadow_count();
+  vec3 color = covers == 0 ? luma.gba
+                           : dos_colour(dos_shadow_index(floor(luma.r * 255.0 + 0.5), covers));
+  o_color = vec4(color, 1.0);
+#else
   float idx = floor(texture(u_dos_tab, vec2((tx + 0.5) / 256.0, (sh + 0.5) / 17.0)).r * 255.0 + 0.5);
   o_color = vec4(dos_colour(dos_shadow_index(idx)), 1.0);
+#endif
 }
 #endif
 void dos_horizon() {
@@ -641,8 +653,12 @@ void main() {
     float ti = floor(tx.r * 255.0 + 0.5);
     /* The original span writes through all sixteen LUMA rows (0x7bdcd).
      * In FOG.TBL row 15 changes the roof texels in REC1. */
+#if DOS_XR
+    o_color = vec4(texelFetch(u_dos_tab, ivec2(int(ti), int(lev)), 0).gba, 1.0); return;
+#else
     float si = floor(texture(u_dos_tab, vec2((ti + 0.5) / 256.0, (lev + 0.5) / 17.0)).r * 255.0 + 0.5);
     o_color = vec4(dos_colour(si), 1.0); return;
+#endif
   }
 #endif
   if (v_ticm == 3 && ((-v_texsel) & u_notex) == 0) discard;

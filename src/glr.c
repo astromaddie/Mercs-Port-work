@@ -1879,6 +1879,12 @@ void glr_set_dos_palette(glr *r, const uint8_t pal[256][3])
 {
     int x;
     for (x = 0; x < 256; x++) { r->dos_img[16][x][0] = pal[x][0]; r->dos_img[16][x][1] = pal[x][1]; r->dos_img[16][x][2] = pal[x][2]; }
+#ifdef MERCS_OPENXR
+    /* Keep the LUMA index in red and include the mapped color in GBA. */
+    for (int y = 0; y < 16; y++)
+        for (x = 0; x < 256; x++)
+            memcpy(&r->dos_img[y][x][1], pal[r->dos_img[y][x][0]], 3);
+#endif
     rb_texture(0, r->dos_tex);
     rb_tex_image(r->dos_tex, 256, 17, r->dos_img, 0);
 }
@@ -1894,9 +1900,8 @@ void glr_set_dos(glr *r, const uint8_t pal[256][3], const uint8_t *luma)
     if (!pal) return;
     for (y = 0; y < 16; y++)
         for (x = 0; x < 256; x++) { uint8_t v = luma ? luma[y * 256 + x] : (uint8_t)x; img[y][x][0] = img[y][x][1] = img[y][x][2] = v; img[y][x][3] = 255; }
-    for (x = 0; x < 256; x++) { img[16][x][0] = pal[x][0]; img[16][x][1] = pal[x][1]; img[16][x][2] = pal[x][2]; img[16][x][3] = 255; }
-    rb_texture(0, r->dos_tex);
-    rb_tex_image(r->dos_tex, 256, 17, img, 0);
+    for (x = 0; x < 256; x++) img[16][x][3] = 255;
+    glr_set_dos_palette(r, pal);
     rb_tex_wrap(r->dos_tex, RB_CLAMP_TO_EDGE, RB_CLAMP_TO_EDGE);
 }
 
