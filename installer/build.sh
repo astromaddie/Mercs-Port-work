@@ -5,7 +5,11 @@ repo=$1
 game=$2
 sdk=$PWD/sdk
 src=$PWD/src
-if [[ $game == Mercs ]]; then
+if [[ $game == MW2 && -f $repo/BUILD.txt && -f $repo/tools/glview.c ]]; then
+    # Standalone source included with the release.
+    mkdir src
+    cp -r "$repo"/{Makefile,src,tools,scripts,shaders,third_party,THIRD_PARTY.md,LICENSE} src/
+elif [[ $game == Mercs ]]; then
     # A clean copy keeps desktop objects and local data out of the ARM64 build.
     mkdir src
     for f in Makefile src tools scripts shaders third_party THIRD_PARTY.md; do
@@ -47,7 +51,7 @@ cmake -S xr -B xr-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
     -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
     -DCMAKE_DISABLE_FIND_PACKAGE_JsonCpp=ON -DPRESENTATION_BACKEND=wayland \
-    -DBUILD_API_LAYERS=OFF -DBUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$sdk"
+    -DBUILD_API_LAYERS=OFF -DBUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$sdk" -DCMAKE_INSTALL_SYSCONFDIR=/etc
 cmake --build xr-build --parallel 6
 cmake --install xr-build
 
@@ -61,7 +65,12 @@ cp -r /usr/include/vulkan /usr/include/vk_video "$sdk/include/"
 export PKG_CONFIG_PATH="$sdk/lib/pkgconfig"
 export C_INCLUDE_PATH="$sdk/include"
 target=(glview XR=1)
+if [[ $game == MW2 ]]; then target+=(MW2_RELEASE=1); fi
 if [[ $game == Mercs ]]; then target=(mercs-vr); fi
 make -C src -j6 "${target[@]}" CC=aarch64-linux-gnu-gcc SDL3_DIR="$sdk" \
     OPENXR_DIR="$sdk" SDL_LIBS="-L$sdk/lib -lSDL3" SDL3_LIBS="-L$sdk/lib -lSDL3"
 python3 "$repo/installer/package.py" "$game" "$src" "$sdk" "$3"
+
+if [[ ${4:-} == --share ]]; then
+    python3 "$repo/installer/share.py" "$3" "$src"
+fi

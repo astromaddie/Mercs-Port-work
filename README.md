@@ -4,34 +4,17 @@ I adapted [BatMahn’s Mercs-Port](https://github.com/BatMahn/Mercs-Port) for se
 
 Mission Select reads the playable DOS missions from your retail disc. You can fly them as practice sorties without touching your desktop career. If a mission needs a roster, I use a stock Stalker. Otherwise you get the mission’s own mech.
 
-You’ll need your own copy of the original Mercenaries retail CD. I’ve included an installer you can build locally. Game data stays on your computer and the Frame.
+You’ll need your own copy of the original Mercenaries retail CD. The installer reads your files locally and sends them to your Frame over SSH.
 
-## Install from your disc
+## [Download the Steam Frame installer](https://github.com/astromaddie/Mercs-Port-work/releases/latest/download/Mercs-Steam-Frame.zip)
 
-On Ubuntu 24.04 or WSL2, start in a fresh clone of this repo. Set up SSH to the Frame and check that `ssh steamos@HOSTNAME` works. Replace `HOSTNAME` with your Frame’s address.
+Extract `Mercs-Steam-Frame.zip` on your computer. You’ll need Python 3.9 or newer and the OpenSSH client. Check that `ssh steamos@HOSTNAME` works with your Frame’s address.
 
-```sh
-sudo apt install git curl make cmake ninja-build pkg-config python3 openssh-client \
-  gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libvulkan-dev libwayland-dev
-bash install.sh "/path/to/disc.cue" steamos@HOSTNAME
-```
+1. On Windows, double-click `Install.cmd`. On macOS or Linux, run `sh install.sh` in the extracted folder.
+2. Enter the path to your game data. I use a ZIP with a single BIN/CUE pair. You can also choose the CUE beside its BIN, an ISO, an extracted disc or a game folder containing `cd/`.
+3. Enter `steamos@HOSTNAME` or your SSH alias. Close any games on the Frame and confirm. The installer restarts Steam when it adds the shortcut. Updates keep your saves.
 
-You can also pass a ZIP containing one BIN/CUE pair, an ISO, an extracted disc or a prepared game folder containing `cd/`. For mixed-mode discs use a single MODE1/2352 BIN and its CUE to keep the music. An ISO only has the data track.
-
-The VR changes are already in this source tree. The script builds the mission executable in a temporary directory. It builds the patched SDL runtime and the OpenXR loader, then packages everything in `Install-Mercs-Frame.pyz`. Your original files stay untouched.
-
-Close any games on the Frame before confirming. The installer checks the transfer before replacing the app. It keeps existing game files and saves. A new library entry needs a Steam restart. Existing shortcuts keep their settings. If you have several Steam profiles, use `--files-only` and follow the shortcut instructions under [Install on the Frame](#install-on-the-frame).
-
-## Reuse the installer
-
-Run `bash install.sh --build-only` to make the installer without connecting to a headset. You can move the resulting file to another computer with Python 3.9+ and OpenSSH. On Windows, use `py -3` in place of `python3`.
-
-```sh
-python3 Install-Mercs-Frame.pyz "/path/to/backup.zip" --check
-python3 Install-Mercs-Frame.pyz "/path/to/backup.zip" steamos@HOSTNAME
-```
-
-The first command checks the installer and disc locally. The second asks before installing. For a disc image, allow about 2 GB of temporary space on your computer and 1 GB free on the Frame.
+You can [check the download](https://github.com/astromaddie/Mercs-Port-work/releases/latest) with SHA-256. If you have several Steam profiles, see [the manual shortcut instructions](#install-on-the-frame).
 
 ## First flight
 
@@ -53,6 +36,35 @@ I measured 120.00 stereo frames per second in `BET1SCN1` at 2064 × 2064 per eye
 [Frame controls and build notes](docs/STEAM_FRAME.md) · [Third-party notices](THIRD_PARTY.md)
 
 Other Steam Frame ports · [31st Century Combat](https://github.com/astromaddie/MW2-Port-work) · [Ghost Bear’s Legacy](https://github.com/astromaddie/GBL-Port-work)
+
+## Build the installer
+
+On Ubuntu 24.04 or WSL2, start in a fresh clone of this repo. Set up SSH to the Frame and check that `ssh steamos@HOSTNAME` works. Replace `HOSTNAME` with your Frame’s address.
+
+```sh
+sudo apt install git curl make cmake ninja-build pkg-config python3 openssh-client \
+  gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libvulkan-dev libwayland-dev
+bash install.sh "/path/to/disc.cue" steamos@HOSTNAME
+```
+
+You can also pass a ZIP containing one BIN/CUE pair, an ISO, an extracted disc or a prepared game folder containing `cd/`. For mixed-mode discs use a single MODE1/2352 BIN and its CUE to keep the music. An ISO only has the data track.
+
+The VR changes are already in this source tree. The script builds the mission executable in a temporary directory. It builds the patched SDL runtime and the OpenXR loader, then packages everything in `Install-Mercs-Frame.pyz`. Your original files stay untouched.
+
+Close any games on the Frame before confirming. The installer checks the transfer before replacing the app. It keeps existing game files and saves. A new library entry needs a Steam restart. Existing shortcuts keep their settings. If you have several Steam profiles, use `--files-only` and follow the shortcut instructions under [Install on the Frame](#install-on-the-frame).
+
+### Reuse the installer
+
+Run `bash install.sh --build-only` to make the installer without connecting to a headset. You can move the resulting file to another computer with Python 3.9+ and OpenSSH. On Windows, use `py -3` in place of `python3`.
+
+```sh
+python3 Install-Mercs-Frame.pyz "/path/to/backup.zip" --check
+python3 Install-Mercs-Frame.pyz "/path/to/backup.zip" steamos@HOSTNAME
+```
+
+The first command checks the installer and disc locally. The second asks before installing. For a disc image, allow about 2 GB of temporary space on your computer and 1 GB free on the Frame.
+
+Run `bash install.sh --share` from a clean Git checkout to build the release ZIP. The packaging script checks the runtime file list and includes the dependency notices.
 
 ## Manual build
 
