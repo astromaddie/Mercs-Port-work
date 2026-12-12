@@ -58,11 +58,15 @@ For direct touch, bring the right controller toward a key without squeezing the 
 | Systems | Read heat and power state, open Status or Comms, and choose rows or Back. Hold Power or Override for 0.8 seconds. Hold Eject for 1.5 seconds. Moving off the key cancels a hold. |
 | Fire Control | Cycle selects the next weapon. Group 1, 2 and 3 assign it to a group. Link switches between chain and group fire. Zoom shows a magnified view on the right panel. |
 
-The side panels face inward by 29 degrees. Each panel uses a separate OpenXR quad and samples the same shared texture. Zoom crops the forward view from the left eye into a monitor visible to both eyes. It leaves the main view unchanged.
+The side panels face inward by 29 degrees. The crossmember, canopy pillars and all 17 keys share one indexed mesh. I baked the shading into its vertices. The renderer draws the cockpit and HUD in each eye with a shared depth buffer. The keycaps move 4.5 mm while the contact planes stay at their rest positions. Both eyes use the same instrument texture. Zoom takes a crop of the left eye before either dashboard draws.
+
+The generated headers ship with the source. To change the geometry, run `blender -b --factory-startup -P design/dashboard.py -- src --mesh` from the MW2 Steam Frame checkout with Blender 4.5. Copy `src/xr_dashboard_mesh.h` to the other two games. For shader changes, run `python3 scripts/bake_shaders.py` with `glslc` on PATH in each checkout.
 
 Run `cc -std=c99 -Isrc tests/test_xr_console.c -lm -o /tmp/test-console && /tmp/test-console` to check presses and holds at 60, 90 and 120 Hz.
 
-On Frame, I tested BET1SCN1 with scripted controller poses and inputs. All 15 pointer clicks and one direct press registered. The run covered opening and closing the map, switching groups and entering and leaving Zoom. The runtime accepted five layers and six with Zoom. Physical reach, vibration and readability still need a wear test.
+With the earlier flat panels, I tested BET1SCN1 with scripted controller poses and inputs. All 15 pointer clicks and one direct press registered. The run covered opening and closing the map, switching groups and entering and leaving Zoom. Physical reach, vibration and readability still need a wear test.
+
+I ran the 3D dashboard through Steam at 120 Hz and 2064 × 2064 per eye. In BET1SCN1, the eight-second measurement window averaged 118.87 stereo frames per second across the front, side and rear views. The flat panels averaged 118.12 in a back-to-back run. The satellite map with the dashboard averaged 120.00. I checked the live displays in a separate capture build with readback enabled.
 
 ### Satellite map timing
 

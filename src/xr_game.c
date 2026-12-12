@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include "xr_dashboard.h"
 
 pilot_settings pilot = PILOT_DEFAULTS;
 
@@ -112,11 +113,12 @@ struct mercs_xr_game {
     XrSession session;
     pilot_state wrist;
     con_control console;
-    con_picture last_picture;
-    surface atlas;
-    bool atlas_valid;
+    dashboard dash;
+    mercs_vr_eye dash_eyes[MERCS_XR_EYES];
+    SDL_GPUTexture *direct_eye[MERCS_XR_EYES];
+    con_action moving_key;
+    float travel;
     XrAction click;
-    SDL_GPUTransferBuffer *upload;
     XrSpace local, pointer_space;
     XrActionSet actions;
     XrAction buttons[VR_BUTTON_COUNT], sticks[2], pointer;
@@ -250,11 +252,7 @@ static bool setup_input(mercs_xr_game *xr)
 
 static void destroy_surfaces(mercs_xr_game *xr)
 {
-    if (xr->atlas.images) SDL_DestroyGPUXRSwapchain(xr->gpu,xr->atlas.handle,xr->atlas.images);
-    if (xr->upload) SDL_ReleaseGPUTransferBuffer(xr->gpu,xr->upload);
-    xr->atlas = (surface){0};
-    xr->upload = NULL;
-    xr->atlas_valid = false;
+    dash_stop(xr->gpu,&xr->dash);
     for (int i = MERCS_XR_SURFACES - 1; i >= 0; --i) {
         surface *target = &xr->targets[i];
         if (target->images) SDL_DestroyGPUXRSwapchain(xr->gpu, target->handle, target->images);
@@ -328,8 +326,6 @@ static bool make_targets(mercs_xr_game *xr)
     return create_surfaces(xr, views, format);
 }
 
-static bool console_start(mercs_xr_game *xr);
-
 bool mercs_xr_start(mercs_xr_game *xr, SDL_GPUDevice *gpu)
 {
     xr->gpu = gpu;
@@ -350,8 +346,11 @@ bool mercs_xr_start(mercs_xr_game *xr, SDL_GPUDevice *gpu)
     bool started = checked(SDL_CreateGPUXRSession(gpu, &session, &xr->session), "SDL_CreateGPUXRSession") &&
            setup_input(xr) && checked(xrCreateReferenceSpace(xr->session, &space, &xr->local), "xrCreateReferenceSpace") &&
            make_targets(xr);
-    if (started && !console_start(xr))
-        fprintf(stderr,"[openxr] console unavailable, keeping controller bindings\n");
+    if (started) {
+        xr->console.hit.panel = -1;
+        const XrExtent2Di eye = xr->targets[0].rect.extent;
+        dash_start(gpu, &xr->dash, eye.width, eye.height);
+    }
     return started;
 }
 
@@ -484,7 +483,7 @@ static void console_input(mercs_xr_game *xr, mercs_vr_frame *frame)
     mercs_vr_input *in = &frame->input;
     const bool grip = in->held[VR_STOP];
     const bool trigger = in->held[VR_FIRE];
-    const bool enabled = xr->atlas.handle && con_live.enabled && xr->armed && xr->focused &&
+    const bool enabled = xr->dash.pipeline && con_live.enabled && xr->armed && xr->focused &&
         !xr->menu_active && !in->pressed[VR_RECENTER] && !in->pressed[VR_MENU];
     if (!enabled) {
         *s = (con_control){.hit.panel = -1, .require_release = trigger};
@@ -526,90 +525,6 @@ static void console_input(mercs_xr_game *xr, mercs_vr_frame *frame)
                                          .frequency=XR_FREQUENCY_UNSPECIFIED,.amplitude=.32f};
         xrApplyHapticFeedback(xr->session,&info,(const XrHapticBaseHeader *)&pulse);
     }
-}
-
-static bool console_start(mercs_xr_game *xr)
-{
-    XrSystemProperties props = {.type=XR_TYPE_SYSTEM_PROPERTIES};
-    if (XR_FAILED(xrGetSystemProperties(xr->instance,xr->system,&props)) ||
-        props.graphicsProperties.maxLayerCount < 6) return false;
-    const XrSwapchainCreateInfo info = {
-        .type=XR_TYPE_SWAPCHAIN_CREATE_INFO,
-        .usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
-        .sampleCount=1,.faceCount=1,.arraySize=1,.mipCount=1,.width=CON_STRIDE,.height=CON_H
-    };
-    const SDL_GPUTransferBufferCreateInfo transfer = {
-        .usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,.size=CON_STRIDE*CON_H*4
-    };
-    xr->upload=SDL_CreateGPUTransferBuffer(xr->gpu,&transfer);
-    if (!xr->upload || XR_FAILED(SDL_CreateGPUXRSwapchain(xr->gpu,xr->session,&info,
-            SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,&xr->atlas.handle,&xr->atlas.images)))
-        return false;
-    xr->console.hit.panel = -1;
-    fprintf(stderr,"[openxr] console atlas %dx%d, layer limit %u\n",
-            CON_STRIDE,CON_H,props.graphicsProperties.maxLayerCount);
-    return true;
-}
-
-static XrPosef console_pose(const mercs_xr_game *xr, int i)
-{
-    const con_mount m = con_mounts[i];
-    XrQuaternionf yaw = {0,sinf(m.yaw*.5f),0,cosf(m.yaw*.5f)};
-    XrQuaternionf pitch = {-sinf(m.tilt*.5f),0,0,cosf(m.tilt*.5f)};
-    XrVector3f p = rotate(xr->anchor.orientation,(XrVector3f){m.p.x,m.p.y,m.p.z});
-    XrVector3f a = xr->anchor.position;
-    return (XrPosef){mul(xr->anchor.orientation,mul(yaw,pitch)),{a.x+p.x,a.y+p.y,a.z+p.z}};
-}
-
-static int console_layers(mercs_xr_game *xr, XrCompositionLayerQuad *faces,
-                          const XrCompositionLayerBaseHeader **layers)
-{
-    if (!xr->atlas.handle || !con_live.enabled || xr->menu_active || (xr->blank_eyes && !con_live.map)) return 0;
-    for (int i=0; i<CON_PANELS; ++i) {
-        faces[i]=(XrCompositionLayerQuad){
-            .type=XR_TYPE_COMPOSITION_LAYER_QUAD,.space=xr->local,
-            .eyeVisibility=XR_EYE_VISIBILITY_BOTH,.pose=console_pose(xr,i),
-            .size={CON_WIDTH,CON_HEIGHT},
-            .subImage={xr->atlas.handle,{{i*CON_W,0},{CON_W,CON_H}},0}
-        };
-        layers[i]=(const XrCompositionLayerBaseHeader *)&faces[i];
-    }
-    if (!con_live.zoom || con_live.map) return CON_PANELS;
-    /* A magnified video inset uses the forward optical centre. Both eyes
-     * view the same monitor. Leave the world projection and head tracking alone. */
-    XrCompositionLayerQuad *scope=&faces[3];
-    *scope=faces[CON_RIGHT];
-    XrVector3f offset=rotate(scope->pose.orientation,(XrVector3f){0,.044f,.003f});
-    scope->pose.position.x+=offset.x;
-    scope->pose.position.y+=offset.y;
-    scope->pose.position.z+=offset.z;
-    scope->size=(XrExtent2Df){.282f,.112f};
-    XrFovf f=xr->views[0].fov;
-    int w=xr->targets[0].rect.extent.width, h=xr->targets[0].rect.extent.height;
-    float sx=w/(tanf(f.angleRight)-tanf(f.angleLeft)), sy=h/(tanf(f.angleUp)-tanf(f.angleDown));
-    int dx=(int)(sx*.11f),dy=(int)(sy*.044f);
-    int x=(int)(-sx*tanf(f.angleLeft)), y=(int)(sy*tanf(f.angleUp));
-    if (dx<1 || dy<1 || x<dx || y<dy || x+dx>w || y+dy>h) return CON_PANELS;
-    scope->subImage=(XrSwapchainSubImage){xr->targets[0].handle,{{x-dx,y-dy},{2*dx,2*dy}},0};
-    layers[3]=(const XrCompositionLayerBaseHeader *)scope;
-    return CON_PANELS+1;
-}
-
-/* Only redraw an atlas that changed. No readbacks or per-button GPU work. */
-static bool console_prepare(mercs_xr_game *xr)
-{
-    const con_control *s=&xr->console;
-    con_picture pic={.display=con_live,.panel=s->hit.panel,.x=s->hit.x,.y=s->hit.y,
-                     .hover=s->hit.key,.down=s->active};
-    if (s->active && con_delay(s->active)>0)
-        pic.progress=(int)fminf(100,100*s->held/con_delay(s->active));
-    if (xr->atlas_valid && memcmp(&pic,&xr->last_picture,sizeof pic)==0) return false;
-    uint32_t *pixels=SDL_MapGPUTransferBuffer(xr->gpu,xr->upload,true);
-    if (!pixels) return false;
-    for (int i=0;i<CON_PANELS;++i) con_draw((con_canvas){pixels+i*CON_W},i,&pic);
-    SDL_UnmapGPUTransferBuffer(xr->gpu,xr->upload);
-    xr->last_picture=pic;
-    return true;
 }
 
 static XrPosef menu_pose(const mercs_xr_game *xr)
@@ -822,6 +737,7 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
         .smoke = xr->smoke, .frame = xr->submitted
     };
     locate_eyes(xr, frame);
+    memcpy(xr->dash_eyes, frame->eyes, sizeof xr->dash_eyes);
     if (!xr->menu_active && xr->armed && !xr->smoke && !input.pressed[VR_RECENTER] &&
         !input.pressed[VR_MENU] && !input.pressed[VR_CENTER] && pilot.mode != PILOT_CLASSIC &&
         input.held[VR_PRECISION] == (pilot.mode == PILOT_HYBRID)) {
@@ -839,13 +755,23 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
         xr->wrist.anchored = false;
     }
     console_input(xr, frame);
+    const con_action active=xr->console.active;
+    if (active && active<CON_ROW1) {
+        if (xr->moving_key!=active) xr->travel=0;
+        xr->moving_key=active;
+        xr->travel=fminf(.0045f,xr->travel+frame->dt*.18f);
+    } else {
+        xr->travel=fmaxf(0,xr->travel-frame->dt*.09f);
+        if (!xr->travel) xr->moving_key=CON_NONE;
+    }
     menu_pointer(xr, frame);
     return 1;
 }
 
 bool mercs_xr_direct_targets(mercs_xr_game *xr, SDL_GPUTexture *eyes[MERCS_XR_EYES])
 {
-    if (!xr || !xr->direct_format || !xr->pending || (xr->blank_eyes && xr->last_eyes_blank)) return false;
+    if (!xr || !xr->direct_format || !xr->pending || (xr->blank_eyes && xr->last_eyes_blank) ||
+        (con_live.enabled && con_live.zoom && !con_live.map)) return false;
     const XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     const XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
     for (int i = 0; i < MERCS_XR_EYES; ++i) {
@@ -856,7 +782,7 @@ bool mercs_xr_direct_targets(mercs_xr_game *xr, SDL_GPUTexture *eyes[MERCS_XR_EY
             xr->direct_failed = true;
             return false;
         }
-        eyes[i] = target->images[index];
+        eyes[i] = xr->direct_eye[i] = target->images[index];
         ++xr->direct_count;
     }
     return true;
@@ -886,14 +812,12 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
         hud.pose = xr->menu_panel;
         hud.size = (XrExtent2Df){1.9f,1.425f};
     }
-    XrCompositionLayerQuad faces[4];
-    const XrCompositionLayerBaseHeader *layers[6] = {
+    const XrCompositionLayerBaseHeader *layers[] = {
         (const XrCompositionLayerBaseHeader *)&projection, (const XrCompositionLayerBaseHeader *)&hud
     };
     perf_trace *trace = xr->profile;
-    int extra = console_layers(xr,faces,layers+2);
-    const bool redraw = extra && console_prepare(xr);
-    if (!redraw && !xr->atlas_valid) extra = 0;
+    const bool mounted = xr->dash.pipeline && con_live.enabled && !xr->menu_active &&
+                         (!xr->blank_eyes || con_live.map);
     const Uint64 acquire_at = trace ? SDL_GetTicksNS() : 0;
     Uint64 submit_at = 0;
     const XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -908,12 +832,13 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
     }
     /* OpenXR samples the most recently released image. Keep the two black
      * images in their swapchains while the menu quad continues to update. */
-    const bool reuse = xr->blank_eyes && xr->last_eyes_blank;
+    const bool reuse = !mounted && xr->blank_eyes && xr->last_eyes_blank;
     const int first = reuse || xr->direct_count == MERCS_XR_EYES ? MERCS_XR_HUD : 0;
     uint32_t indices[MERCS_XR_SURFACES];
+    const int limit = mounted ? MERCS_XR_HUD : MERCS_XR_SURFACES;
     int available = first;
     bool ok = !xr->direct_failed;
-    for (int i = first; ok && i < MERCS_XR_SURFACES; ++i) {
+    for (int i = first; ok && i < limit; ++i) {
         const surface *target = &xr->targets[i];
         if (!surfaces[i] ||
             !checked(xrAcquireSwapchainImage(target->handle, &acquire, &indices[i]), "xrAcquireSwapchainImage") ||
@@ -923,22 +848,22 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
         }
         ++available;
     }
-    uint32_t atlas_index = 0;
-    bool acquired = false;
-    if (ok && redraw) {
-        acquired = checked(xrAcquireSwapchainImage(xr->atlas.handle,&acquire,&atlas_index),"console acquire");
-        ok = acquired && checked(xrWaitSwapchainImage(xr->atlas.handle,&wait),"console wait");
-    }
-    if (ok) {
-        SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
-        if (acquired) {
-            const SDL_GPUTextureTransferInfo src = {.transfer_buffer=xr->upload,
-                .pixels_per_row=CON_STRIDE,.rows_per_layer=CON_H};
-            const SDL_GPUTextureRegion dst = {.texture=xr->atlas.images[atlas_index],
-                .w=CON_STRIDE,.h=CON_H,.d=1};
-            SDL_UploadToGPUTexture(pass,&src,&dst,false);
+    if (ok && mounted) {
+        ok = dash_update(xr->gpu,&xr->dash,commands,&xr->console);
+        if (ok && con_live.zoom && !con_live.map) {
+            const mercs_vr_eye *left=&xr->dash_eyes[0];
+            dash_zoom(&xr->dash,commands,surfaces[0],left->width,left->height,left->tangents);
         }
-        for (int i = first; i < MERCS_XR_SURFACES; ++i) {
+        for (int i=0;ok && i<MERCS_XR_EYES;++i) {
+            const mercs_vr_eye *eye=&xr->dash_eyes[i];
+            SDL_GPUTexture *dst = xr->direct_count ? xr->direct_eye[i] : surfaces[i];
+            dash_eye(&xr->dash,commands,dst,surfaces[MERCS_XR_HUD],eye->pos,eye->quat,
+                     eye->tangents,xr->blank_eyes,xr->moving_key,xr->travel);
+        }
+    }
+    if (ok && first<limit) {
+        SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(commands);
+        for (int i = first; i < limit; ++i) {
             const surface *target = &xr->targets[i];
             const SDL_GPUTextureLocation src = {.texture = surfaces[i]};
             const SDL_GPUTextureLocation dst = {.texture = target->images[indices[i]]};
@@ -947,6 +872,8 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
                                        (Uint32)target->rect.extent.height, 1, false);
         }
         SDL_EndGPUCopyPass(pass);
+    }
+    if (ok) {
         /* Submit rendering and copies on the Vulkan queue owned by this XR session.
          * The runtime synchronizes its reads after this submission, per XR_KHR_vulkan_enable2.
          * All queue submissions and release/end calls stay on this thread. */
@@ -960,13 +887,9 @@ bool mercs_xr_submit(mercs_xr_game *xr, SDL_GPUCommandBuffer *commands, SDL_GPUT
     xr->direct_count = 0;
     for (int i = first; i < available; ++i)
         if (!checked(xrReleaseSwapchainImage(xr->targets[i].handle, &release), "xrReleaseSwapchainImage")) ok = false;
-    if (acquired) {
-        if (!checked(xrReleaseSwapchainImage(xr->atlas.handle,&release),"console release")) ok = false;
-        xr->atlas_valid = ok;
-    }
-    if (!end_frame(xr, ok ? 2 + extra : 0, ok ? layers : NULL) || !ok) return false;
+    if (!end_frame(xr, ok ? (mounted ? 1 : 2) : 0, ok ? layers : NULL) || !ok) return false;
     ++xr->submitted;
-    xr->last_eyes_blank = xr->blank_eyes;
+    xr->last_eyes_blank = xr->blank_eyes && !mounted;
     if (reuse) ++xr->reused_blank_eyes;
     if (trace) {
         const XrTime now = xr->state.predictedDisplayTime, age = now - xr->start_time;

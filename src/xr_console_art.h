@@ -5,7 +5,7 @@
 #include <string.h>
 
 /* A cockpit face is drawn only when its instruments or contact change.
- * The compositor samples the last released atlas between updates. */
+ * Both eyes sample the same GPU texture between updates. */
 typedef struct { uint32_t *pixels; } con_canvas;
 typedef struct {
     con_display display;
@@ -85,57 +85,52 @@ static void con_draw(con_canvas a, int panel, const con_picture *pic)
 {
     const con_display *d=&pic->display;
     static const char *titles[]={"Navigation","Systems","Fire Control"};
-    static const char *names[]={"","Range -","Map","Range +","Next Nav","Auto","Goals",
+    static const char *names[]={"","Range -","Map","Range +","Nav","Auto","Goals",
         "Status","Comms","Power","Override","Eject","Group 1","Group 2","Group 3","Cycle","Link","Zoom"};
     char str[40];
-    con_fill(a,0,0,CON_W,CON_H,C_BLACK);
-    con_bevel(a,(con_rect){1,1,382,350},C_FRAME,0x879694,0x101b1d);
-    con_bevel(a,(con_rect){9,9,366,332},0x253438,C_SEAM,0x4b5d5e);
-    for(int i=0;i<4;i++) {
-        int x=i&1?365:18,y=i&2?330:20;
-        con_ring(a,x,y,6,C_BLACK); con_ring(a,x,y,5,C_EDGE);
-        con_fill(a,x-4,y-1,9,3,C_BLACK);
+    for (int y=0;y<CON_H;y++) {
+        unsigned shade=(unsigned)((CON_H-y)*16/CON_H);
+        con_fill(a,0,y,CON_W,1,0x2c4048+shade*0x010101);
     }
-    con_fill(a,32,18,42,25,C_GOLD);
+    con_fill(a,35,15,48,25,C_GOLD);
     snprintf(str,sizeof str,"0%d",panel+1);
-    con_text(a,53,24,2,str,C_BLACK);
-    con_text(a,194,21,3,panel==CON_MIDDLE && d->page>=0 ? (d->status ? "Status" : "Command") : titles[panel],C_WHITE);
-    for(int i=0;i<3;i++) con_fill(a,315+i*13,23,8,13,i==0 ? C_GREEN : C_EDGE);
+    con_text(a,59,21,2,str,C_BLACK);
+    con_text(a,panel==CON_RIGHT?195:202,18,3,panel==CON_MIDDLE && d->page>=0 ? (d->status ? "Status" : "Command") : titles[panel],C_WHITE);
     if (panel != CON_MIDDLE || d->page<0) {
-        int height=panel==CON_MIDDLE ? 88 : 146;
-        con_bevel(a,(con_rect){21,53,342,height},0x09251e,C_BLACK,C_EDGE);
-        for(int i=62;i<47+height;i+=5) con_fill(a,30,i,324,1,0x0b3025);
+        int height=panel==CON_MIDDLE ? 60 : 146;
+        con_fill(a,30,59,324,height+6,0x09251e);
+        for(int i=64;i<59+height;i+=5) con_fill(a,40,i,304,1,0x0b3025);
     }
     if (panel==CON_LEFT) {
-        for(int r=20;r<=60;r+=20) con_ring(a,108,125,r,C_DIM);
-        con_fill(a,48,125,121,1,C_DIM); con_fill(a,108,65,1,121,C_DIM);
+        for(int r=20;r<=60;r+=20) con_ring(a,111,135,r,C_DIM);
+        con_fill(a,51,135,121,1,C_DIM); con_fill(a,111,75,1,121,C_DIM);
         for(int j=0;j<10;j++) {
-            con_pixel(a,108+j,115+j*2,C_GREEN); con_pixel(a,108-j,115+j*2,C_GREEN);
-            con_pixel(a,108+j,116+j*2,C_GREEN); con_pixel(a,108-j,116+j*2,C_GREEN);
+            con_pixel(a,111+j,125+j*2,C_GREEN); con_pixel(a,111-j,125+j*2,C_GREEN);
+            con_pixel(a,111+j,126+j*2,C_GREEN); con_pixel(a,111-j,126+j*2,C_GREEN);
         }
         if (d->nav>=0) {
             float ang=d->bearing*.01745329f;
             int r=(int)fminf(55,55.f*d->distance/fmaxf(1,d->range));
-            con_fill(a,104+(int)(r*sinf(ang)),121-(int)(r*cosf(ang)),9,9,C_GOLD);
+            con_fill(a,107+(int)(r*sinf(ang)),131+(int)(r*cosf(ang)),9,9,C_GOLD);
             snprintf(str,sizeof str,"NAV %02d",d->nav+1);
         } else strcpy(str,"NAV --");
-        con_text(a,263,71,3,str,C_GREEN);
+        con_text(a,257,77,3,str,C_GREEN);
         if (d->nav>=0) snprintf(str,sizeof str,"%d m",d->distance); else strcpy(str,"-- m");
-        con_text(a,263,105,2,str,C_GREEN);
+        con_text(a,257,105,2,str,C_GREEN);
         snprintf(str,sizeof str,"RNG %d m",d->range);
-        con_text(a,263,137,2,str,C_GREEN);
+        con_text(a,257,137,2,str,C_GREEN);
         snprintf(str,sizeof str,"HDG %03d",d->heading);
-        con_text(a,263,166,2,str,C_GREEN);
+        con_text(a,257,166,2,str,C_GREEN);
     } else if (panel==CON_MIDDLE && d->page<0) {
         for (int i=0;i<20;i++)
-            con_fill(a,35+i*16,69,12,25,i*5>=d->heat ? C_FRAME : i<12 ? C_GREEN : i<16 ? C_GOLD : 0xf34b31);
+            con_fill(a,35+i*16,65,12,24,i*5>=d->heat ? C_FRAME : i<12 ? C_GREEN : i<16 ? C_GOLD : 0xf34b31);
         snprintf(str,sizeof str,"HEAT %03d   CORE %s",d->heat,d->shutdown?"OFFLINE":d->startup?"STARTUP":"ONLINE");
-        con_text(a,192,108,2,str,d->shutdown ? C_GOLD : C_GREEN);
+        con_text(a,192,98,2,str,d->shutdown ? C_GOLD : C_GREEN);
     } else if (panel==CON_MIDDLE && !d->rows) {
         con_text(a,192,143,3,"No wingmates",C_GOLD);
     } else if (panel==CON_RIGHT) {
         for(int i=0;i<4;i++) {
-            int y=68+32*i;
+            int y=76+32*i;
             unsigned c=i==0 ? C_GREEN : 0x60b58b;
             if (!d->weapon[i][0]) continue;
             snprintf(str,sizeof str,"%02d",d->selected+i+1);
@@ -155,24 +150,23 @@ static void con_draw(con_canvas a, int panel, const con_picture *pic)
             (k>=CON_GROUP1 && k<=CON_GROUP3 && (int)k-CON_GROUP1==d->group);
         bool hot=pic->hover==k, push=pic->down==k;
         bool guard=k==CON_OVERRIDE || k==CON_EJECT;
-        con_fill(a,r.x,r.y,r.w,r.h,hot ? C_GOLD : C_BLACK);
-        if (guard) for(int j=0;j<9;j++) for(int y=0;y<2;y++)
-            con_fill(a,r.x+5+j*18,r.y+3+y*74,10,8,C_GOLD);
-        int m=guard?13:4;
-        unsigned base=k==CON_EJECT ? 0xb42d20 : hot ? 0x6f5933 : lit ? 0x335a51 : 0x435259;
-        con_bevel(a,(con_rect){r.x+4,r.y+m+(push?4:0),r.w-8,r.h-2*m},
-                  base,push ? C_SEAM : 0x94a39f,push ? C_EDGE : C_SEAM);
-        if (k<CON_ROW1) con_fill(a,r.x+r.w/2-17,r.y+m+7+(push?4:0),34,4,lit ? C_GREEN : C_SEAM);
-        const char *label= k==CON_BACK ? "Back" : k>=CON_ROW1 ? d->row[i] : names[k];
+        unsigned base=k==CON_EJECT ? 0xb42d20 : hot ? 0x916630 : lit ? 0x335a51 : 0x53656c;
+        const char *label=k==CON_BACK ? "Back" : k>=CON_ROW1 ? d->row[i] : names[k];
         if (k==CON_POWER && d->shutdown) label="Start";
-        int scale=guard ? 3 : 2;
-        con_text(a,r.x+r.w/2,r.y+(r.h-7*scale)/2+(k<CON_ROW1?3:0)+(push?4:0),
-                 scale,label,lit ? C_GREEN : C_WHITE);
-        if (hot && pic->progress) con_fill(a,r.x+5,r.y+r.h-7,(r.w-10)*pic->progress/100,5,C_GOLD);
+        int x=r.x+r.w/2, y=r.y+r.h/2;
+        if (k>=CON_ROW1) {
+            con_bevel(a,r,base,push?C_SEAM:0x94a39f,push?C_EDGE:C_SEAM);
+        } else {
+            con_fill(a,r.x-1,r.y-1,r.w+2,r.h+2,base);
+            con_fill(a,x-19,y-(guard?19:11),38,3,lit ? C_GREEN : C_SEAM);
+        }
+        con_text(a,x,y-7+(k>=CON_ROW1?(push?3:0):2),2,label,lit ? C_GREEN : C_WHITE);
+        if (hot && pic->progress) con_fill(a,x-38,y+(guard?15:8),76*pic->progress/100,4,C_GOLD);
     }
     if (pic->panel==panel) {
         con_ring(a,pic->x,pic->y,10,C_BLACK); con_ring(a,pic->x,pic->y,9,C_GOLD);
         con_ring(a,pic->x,pic->y,8,C_GOLD); con_fill(a,pic->x-1,pic->y-1,3,3,C_WHITE);
     }
+    if (!panel) con_fill(a,0,0,4,4,0xffffff);
 }
 #endif

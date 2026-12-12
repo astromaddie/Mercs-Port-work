@@ -8,14 +8,14 @@
  * use the same centre, orientation and key rectangles. */
 enum { CON_LEFT, CON_MIDDLE, CON_RIGHT, CON_PANELS };
 enum { CON_W = 384, CON_H = 352, CON_STRIDE = CON_W * CON_PANELS };
-#define CON_WIDTH .332f
-#define CON_HEIGHT .304f
+#define CON_WIDTH .2952f
+#define CON_HEIGHT .2862f
 typedef struct { float x, y, z; } con_vec;
 typedef struct { con_vec p; float yaw, tilt; } con_mount;
 static const con_mount con_mounts[CON_PANELS] = {
-    {{-.384f, -.375f, -.444f},  .5061455f, .6108652f},
-    {{     0, -.390f, -.550f},          0, .6806784f},
-    {{ .384f, -.375f, -.444f}, -.5061455f, .6108652f}
+    {{-.3546f, -.3744f, -.4914f},  .5061455f, .76794487f},
+    {{     0, -.3852f, -.5886f},          0, .87266463f},
+    {{ .3546f, -.3744f, -.4914f}, -.5061455f, .76794487f}
 };
 
 typedef enum {
@@ -60,10 +60,19 @@ static inline con_rect con_box(int panel, int i, const con_display *d)
         return (con_rect){20 + 174*(i%2), 56 + i/2*45, 170, 41};
     }
     if (panel == CON_MIDDLE) {
-        if (i >= 3) return (con_rect){24 + (i-3)*172, 237, 164, 88};
-        return (con_rect){20 + i*116, 151, 110, 58};
+        if (i >= 3) return (con_rect){53+(i-3)*160, 229, 118, 67};
+        return (con_rect){40+i*106, 140, 92, 35};
     }
-    return (con_rect){20 + (i%3)*116, 210 + (i/3)*66, 110, 57};
+    return (con_rect){38+(i%3)*108, 232+(i/3)*55, 92, 35};
+}
+
+/* Top of the cap at rest. The stationary contact plane keeps travel from
+ * moving the target out from under a controller while confirming a hold. */
+static inline float con_surface(con_action key)
+{
+    if (key >= CON_ROW1) return .04212f;
+    if (key == CON_OVERRIDE || key == CON_EJECT) return .036f;
+    return key ? .01845f : 0.f;
 }
 
 static inline con_action con_key(int panel, int i, const con_display *d)
@@ -92,20 +101,24 @@ static inline con_hit con_pick(const con_display *d, con_vec origin, con_vec ray
         con_vec o = con_local(i, (con_vec){origin.x-m.x, origin.y-m.y, origin.z-m.z});
         con_vec v = con_local(i, ray);
         if (v.z > -.08f || o.z < 0) continue;
-        float t = pointer ? -o.z/v.z : .10f;
-        float z = o.z + t*v.z;
-        if (t >= near || (!pointer && (z > .085f || z < -.05f))) continue;
-        float u = .5f + (o.x + t*v.x)/CON_WIDTH;
-        float w = .5f - (o.y + t*v.y)/CON_HEIGHT;
-        if (!(u >= 0 && u < 1 && w >= 0 && w < 1)) continue;
-        near = t;
-        best = (con_hit){i, (int)(u*CON_W), (int)(w*CON_H), z, CON_NONE};
-        for (int j = 0; j < con_count(i,d); ++j) {
-            con_rect r = con_box(i,j,d);
-            if (best.x >= r.x && best.x < r.x+r.w && best.y >= r.y && best.y < r.y+r.h) {
-                best.key = con_key(i,j,d);
-                break;
+        const int count = con_count(i,d);
+        // Intersect raised keys before the backing, including off-axis rays.
+        for (int j=0; j<=count; ++j) {
+            con_action key = j<count ? con_key(i,j,d) : CON_NONE;
+            float depth = con_surface(key);
+            float t = pointer ? (depth-o.z)/v.z : .10f;
+            float gap = o.z + t*v.z - depth;
+            if (t<0 || t>=near || (!pointer && (gap>.085f || gap<-.05f))) continue;
+            float u = .5f + (o.x + t*v.x)/CON_WIDTH;
+            float w = .5f - (o.y + t*v.y)/CON_HEIGHT;
+            if (!(u >= 0 && u < 1 && w >= 0 && w < 1)) continue;
+            int x = (int)(u*CON_W), y = (int)(w*CON_H);
+            if (key) {
+                con_rect r = con_box(i,j,d);
+                if (x<r.x || x>=r.x+r.w || y<r.y || y>=r.y+r.h) continue;
             }
+            near = t;
+            best = (con_hit){i,x,y,gap,key};
         }
     }
     return best;
