@@ -119,7 +119,10 @@ struct mercs_xr_game {
     con_action moving_key;
     float travel;
     XrAction click;
-    XrSpace local, pointer_space;
+    XrSpace local, pointer_space, left_space;
+    XrAction left_hand;
+    glove_pose hands[2];
+    bool pointing;
     XrActionSet actions;
     XrAction buttons[VR_BUTTON_COUNT], sticks[2], pointer;
     XrView views[MERCS_XR_EYES];
@@ -217,7 +220,7 @@ static bool setup_input(mercs_xr_game *xr)
     const XrActionSetCreateInfo set = {
         .type = XR_TYPE_ACTION_SET_CREATE_INFO, .actionSetName = "flight", .localizedActionSetName = "Flight"
     };
-    XrActionSuggestedBinding bindings[VR_BUTTON_COUNT + 4];
+    XrActionSuggestedBinding bindings[VR_BUTTON_COUNT + 5];
     XrInteractionProfileSuggestedBinding profile = {
         .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
         .countSuggestedBindings = SDL_arraysize(bindings), .suggestedBindings = bindings
@@ -236,6 +239,8 @@ static bool setup_input(mercs_xr_game *xr)
                 "menu_pointer", "Menu Pointer", "/user/hand/right/input/aim/pose") ||
         !action(xr, &xr->click, &bindings[VR_BUTTON_COUNT + 3], XR_ACTION_TYPE_VIBRATION_OUTPUT,
                 "console_click", "Console Click", "/user/hand/right/output/haptic") ||
+        !action(xr, &xr->left_hand, &bindings[VR_BUTTON_COUNT + 4], XR_ACTION_TYPE_POSE_INPUT,
+                "left_hand", "Left Glove", "/user/hand/left/input/aim/pose") ||
         !checked(xrStringToPath(xr->instance, FRAME_PROFILE, &profile.interactionProfile), "Frame interaction profile") ||
         !checked(xrSuggestInteractionProfileBindings(xr->instance, &profile), "Frame suggested bindings"))
         return false;
@@ -246,7 +251,10 @@ static bool setup_input(mercs_xr_game *xr)
     const XrActionSpaceCreateInfo pointer = {
         .type = XR_TYPE_ACTION_SPACE_CREATE_INFO, .action = xr->pointer, .poseInActionSpace.orientation.w = 1
     };
+    XrActionSpaceCreateInfo left = pointer;
+    left.action = xr->left_hand;
     return checked(xrAttachSessionActionSets(xr->session, &attach), "xrAttachSessionActionSets") &&
+           checked(xrCreateActionSpace(xr->session, &left, &xr->left_space), "left hand space") &&
            checked(xrCreateActionSpace(xr->session, &pointer, &xr->pointer_space), "xrCreateActionSpace");
 }
 
@@ -477,6 +485,30 @@ static XrVector3f rotate(XrQuaternionf q, XrVector3f v)
 
 con_display con_live;
 
+static con_vec hand_vector(XrVector3f v)
+{
+    return (con_vec){v.x,v.y,v.z};
+}
+
+static glove_pose locate_glove(mercs_xr_game *xr, XrSpace space)
+{
+    XrSpaceLocation loc={.type=XR_TYPE_SPACE_LOCATION};
+    const XrSpaceLocationFlags valid=XR_SPACE_LOCATION_POSITION_TRACKED_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (xrLocateSpace(space,xr->local,xr->state.predictedDisplayTime,&loc)!=XR_SUCCESS ||
+        (loc.locationFlags & valid)!=valid) return (glove_pose){0};
+    const XrQuaternionf inv={0,-xr->anchor.orientation.y,0,xr->anchor.orientation.w};
+    const XrQuaternionf q=mul(inv,loc.pose.orientation);
+    const XrVector3f p=loc.pose.position, a=xr->anchor.position;
+    return (glove_pose){
+        .origin=hand_vector(rotate(inv,(XrVector3f){p.x-a.x,p.y-a.y,p.z-a.z})),
+        .right=hand_vector(rotate(q,(XrVector3f){1,0,0})),
+        .forward=hand_vector(rotate(q,(XrVector3f){0,0,-1})),
+        .up=hand_vector(rotate(q,(XrVector3f){0,1,0})), .tracked=true
+    };
+}
+
 static void console_input(mercs_xr_game *xr, mercs_vr_frame *frame)
 {
     con_control *s = &xr->console;
@@ -486,28 +518,23 @@ static void console_input(mercs_xr_game *xr, mercs_vr_frame *frame)
     const bool enabled = xr->dash.pipeline && con_live.enabled && xr->armed && xr->focused &&
         !xr->menu_active && !in->pressed[VR_RECENTER] && !in->pressed[VR_MENU];
     if (!enabled) {
+        xr->hands[0].tracked=xr->hands[1].tracked=false;
+        xr->pointing=false;
         *s = (con_control){.hit.panel = -1, .require_release = trigger};
         return;
     }
-    XrSpaceLocation loc = {.type = XR_TYPE_SPACE_LOCATION};
-    const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_TRACKED_BIT |
-        XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
-        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    xr->hands[0]=locate_glove(xr,xr->left_space);
+    xr->hands[1]=locate_glove(xr,xr->pointer_space);
+    const glove_pose right=xr->hands[1];
     con_hit h = {.panel=-1};
-    if (xrLocateSpace(xr->pointer_space, xr->local, xr->state.predictedDisplayTime, &loc) == XR_SUCCESS &&
-            (loc.locationFlags & valid) == valid) {
-        const XrQuaternionf inverse = {0,-xr->anchor.orientation.y,0,xr->anchor.orientation.w};
-        const XrVector3f pos = loc.pose.position, a = xr->anchor.position;
-        const XrVector3f o = rotate(inverse,(XrVector3f){pos.x-a.x,pos.y-a.y,pos.z-a.z});
-        const XrVector3f v = rotate(inverse,rotate(loc.pose.orientation,(XrVector3f){0,0,-1}));
-        h = con_pick(&con_live,(con_vec){o.x,o.y,o.z},(con_vec){v.x,v.y,v.z},grip);
-    }
+    if (right.tracked) h=con_pick(&con_live,right.origin,right.forward,grip);
     /* Decide brake vs pointer on the squeeze edge, not halfway through a drag. */
     if (!grip) s->brake = false;
     else if (in->pressed[VR_STOP]) s->brake = pilot.persistent && h.panel < 0;
     if (s->brake) h = (con_hit){.panel=-1};
     if (!grip || !s->brake) in->held[VR_STOP] = false;
     const bool pointing = grip && !s->brake;
+    xr->pointing=pointing;
     if (pointing || h.panel >= 0) {
         s->capture = true;
         xr->wrist.anchored = false;
@@ -764,6 +791,9 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
         xr->travel=fmaxf(0,xr->travel-frame->dt*.09f);
         if (!xr->travel) xr->moving_key=CON_NONE;
     }
+    for (int side=0;side<2;side++)
+        xr->dash.gloves[side]=glove_place(xr->hands[side],side,glove_cuffs[side],
+                                          &xr->console,xr->pointing,xr->travel);
     menu_pointer(xr, frame);
     return 1;
 }
@@ -948,6 +978,7 @@ void mercs_xr_stop(mercs_xr_game *xr)
         fprintf(stderr, "[openxr] session complete: %u stereo frames, %.2f s of display time\n",
                 xr->submitted, (double)(xr->state.predictedDisplayTime - xr->start_time) * 1e-9);
     destroy_surfaces(xr);
+    if (xr->left_space) xrDestroySpace(xr->left_space);
     if (xr->pointer_space) xrDestroySpace(xr->pointer_space);
     if (xr->local) xrDestroySpace(xr->local);
     if (xr->session) xrDestroySession(xr->session);

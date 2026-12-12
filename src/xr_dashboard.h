@@ -11,6 +11,8 @@ typedef struct {
 } dash_vertex;
 _Static_assert(sizeof(dash_vertex)==16,"packed cockpit vertex");
 #include "xr_dashboard_mesh.h"
+#include "xr_gloves_mesh.h"
+#include "xr_gloves.h"
 
 typedef struct {
     SDL_GPUBuffer *vertices, *indices;
@@ -18,6 +20,7 @@ typedef struct {
     SDL_GPUTransferBuffer *upload;
     SDL_GPUSampler *sampler;
     SDL_GPUGraphicsPipeline *pipeline, *hud;
+    glove_draw gloves[2];
     con_picture previous;
     bool valid;
 } dashboard;
@@ -96,8 +99,8 @@ static bool dash_start(SDL_GPUDevice *gpu, dashboard *d, unsigned w, unsigned h)
         .address_mode_v=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE
     };
     d->sampler=SDL_CreateGPUSampler(gpu,&sampler);
-    const SDL_GPUBufferCreateInfo vb={.usage=SDL_GPU_BUFFERUSAGE_VERTEX,.size=sizeof dash_vertices};
-    const SDL_GPUBufferCreateInfo ib={.usage=SDL_GPU_BUFFERUSAGE_INDEX,.size=sizeof dash_indices};
+    const SDL_GPUBufferCreateInfo vb={.usage=SDL_GPU_BUFFERUSAGE_VERTEX,.size=sizeof dash_vertices+sizeof glove_vertices};
+    const SDL_GPUBufferCreateInfo ib={.usage=SDL_GPU_BUFFERUSAGE_INDEX,.size=sizeof dash_indices+sizeof glove_indices};
     d->vertices=SDL_CreateGPUBuffer(gpu,&vb);
     d->indices=SDL_CreateGPUBuffer(gpu,&ib);
     const SDL_GPUTransferBufferCreateInfo transfer={
@@ -108,11 +111,13 @@ static bool dash_start(SDL_GPUDevice *gpu, dashboard *d, unsigned w, unsigned h)
     d->hud=dash_pipeline(gpu,true);
     if (!d->atlas || !d->depth || !d->sampler || !d->upload ||
         !d->hud || !d->vertices || !d->indices || !d->pipeline) goto fail;
-    _Static_assert(sizeof dash_vertices+sizeof dash_indices<=CON_STRIDE*CON_H*4,"initial transfer");
+    _Static_assert(sizeof dash_vertices+sizeof glove_vertices+sizeof dash_indices+sizeof glove_indices<=CON_STRIDE*CON_H*4,"initial transfer");
     Uint8 *p=SDL_MapGPUTransferBuffer(gpu,d->upload,false);
     if (!p) goto fail;
     memcpy(p,dash_vertices,sizeof dash_vertices);
-    memcpy(p+sizeof dash_vertices,dash_indices,sizeof dash_indices);
+    memcpy(p+sizeof dash_vertices,glove_vertices,sizeof glove_vertices);
+    memcpy(p+vb.size,dash_indices,sizeof dash_indices);
+    memcpy(p+vb.size+sizeof dash_indices,glove_indices,sizeof glove_indices);
     SDL_UnmapGPUTransferBuffer(gpu,d->upload);
     SDL_GPUCommandBuffer *cmd=SDL_AcquireGPUCommandBuffer(gpu);
     if (!cmd) goto fail;
@@ -187,7 +192,7 @@ static void dash_eye(const dashboard *d, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
         float edge=dash_bounds[forward[i]>0][i]*.0001f;
         farthest+=forward[i]*(edge-pos[i]);
     }
-    if (!blank && farthest<.025f) return;
+    if (!blank && farthest<.025f && !d->gloves[0].visible && !d->gloves[1].visible) return;
 
     const SDL_GPUColorTargetInfo color={.texture=eye,
         .load_op=blank?SDL_GPU_LOADOP_CLEAR:SDL_GPU_LOADOP_LOAD,
@@ -197,7 +202,7 @@ static void dash_eye(const dashboard *d, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
     const int panel=key<=CON_GOALS?CON_LEFT:key<=CON_EJECT?CON_MIDDLE:CON_RIGHT;
     const con_mount m=con_mounts[panel];
     float z=cosf(m.tilt)*travel;
-    const float eye_data[16]={
+    float eye_data[40]={
         pos[0],pos[1],pos[2],0, -q[0],-q[1],-q[2],q[3],
         2/(f[1]-f[0]),2/(f[3]-f[2]),(f[1]+f[0])/(f[1]-f[0]),(f[3]+f[2])/(f[3]-f[2]),
         sinf(m.yaw)*z,sinf(m.tilt)*travel,cosf(m.yaw)*z,(float)key
@@ -212,6 +217,20 @@ static void dash_eye(const dashboard *d, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
     SDL_BindGPUFragmentSamplers(pass,0,&texture,1);
     const unsigned count=SDL_arraysize(dash_indices);
     SDL_DrawGPUIndexedPrimitives(pass,count-6-(con_live.page<0?12:0),1,0,0,0);
+    for (int side=0;side<2;side++) {
+        const glove_draw *g=&d->gloves[side];
+        if (!g->visible) continue;
+        eye_data[3]=1;
+        eye_data[12]=g->curl;
+        memcpy(eye_data+16,g->palm,sizeof g->palm);
+        memcpy(eye_data+28,g->sleeve,sizeof g->sleeve);
+        SDL_PushGPUVertexUniformData(cmd,0,eye_data,sizeof eye_data);
+        unsigned first=side ? GLOVE_RIGHT_START : 0;
+        unsigned end=side ? SDL_arraysize(glove_indices) : GLOVE_RIGHT_START;
+        SDL_DrawGPUIndexedPrimitives(pass,end-first,1,count+first,SDL_arraysize(dash_vertices),0);
+    }
+    eye_data[3]=0;
+    SDL_PushGPUVertexUniformData(cmd,0,eye_data,sizeof eye_data);
     SDL_BindGPUGraphicsPipeline(pass,d->hud);
     texture.texture=hud;
     SDL_BindGPUFragmentSamplers(pass,0,&texture,1);

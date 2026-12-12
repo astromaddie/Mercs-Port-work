@@ -58,6 +58,16 @@ For direct touch, bring the right controller toward a key without squeezing the 
 | Systems | Read heat and power state, open Status or Comms, and choose rows or Back. Hold Power or Override for 0.8 seconds. Hold Eject for 1.5 seconds. Moving off the key cancels a hold. |
 | Fire Control | Cycle selects the next weapon. Group 1, 2 and 3 assign it to a group. Link switches between chain and group fire. Zoom shows a magnified view on the right panel. |
 
+### Gloves and Radar
+
+Both gloves follow the Frame controllers. The right index finger straightens near the console and while pointing with the grip. Push the orange fingertip into a key to press it. The left hand is visual only. Each sleeve runs from the tracked cuff to an estimated elbow below the seat view. When tracking drops, the affected hand disappears until tracking returns.
+
+Navigation shows the contacts the HUD radar draws. Green circles are friendlies, red triangles are hostiles, white squares are neutral and amber diamonds are waypoints. White brackets mark the selection. I left space around the centre arrow so nearby contacts stay visible. The panel follows the HUD range and turns north-up on the satellite map. With no waypoint selected, the readout shows the contact count or Standby if the HUD supplied no radar. The HUD stays in place.
+
+To rebuild the gloves, run `blender -b --factory-startup -P design/gloves.py -- /path/to/Mounted-Cockpit.blend src --mesh` from the MW2 Steam Frame checkout. Run `design/dashboard.py` with an output folder and no flags to make the Blender scene first. Copy `src/xr_gloves_mesh.h` to the other two games. Both gloves and sleeves use 3,304 triangles. Their vertices share the dashboard buffers. The renderer sends transforms and a finger bend value for each tracked hand.
+
+I tested BET1SCN1 on Frame at 120 Hz with scripted controller poses. The eight-second window averaged 120.00 stereo frames per second at 2064 × 2064 per eye. The satellite map also averaged 120.00. In a separate stereo capture, I moved the right fingertip from 72 mm above Link to 3 mm below its rest position. Link toggled once, the key travelled 4.5 mm and the two nearby contacts stayed separate from the centre arrow. Both gloves disappeared on simulated tracking loss and returned when tracking resumed.
+
 The side panels face inward by 29 degrees. The crossmember, canopy pillars and all 17 keys share one indexed mesh. I baked the shading into its vertices. The renderer draws the cockpit and HUD in each eye with a shared depth buffer. The keycaps move 4.5 mm while the contact planes stay at their rest positions. Both eyes use the same instrument texture. Zoom takes a crop of the left eye before either dashboard draws.
 
 The generated headers ship with the source. To change the geometry, run `blender -b --factory-startup -P design/dashboard.py -- src --mesh` from the MW2 Steam Frame checkout with Blender 4.5. Copy `src/xr_dashboard_mesh.h` to the other two games. For shader changes, run `python3 scripts/bake_shaders.py` with `glslc` on PATH in each checkout.

@@ -8,6 +8,8 @@ typedef struct {
     uint8_t r, g, b, surface;
 } dash_vertex;
 #include "xr_dashboard_mesh.h"
+#include "xr_gloves.h"
+#include "xr_gloves_mesh.h"
 
 /* The exported positions, printed labels and touch rectangles must agree
  * even when the Blender layout is edited independently of the game. */
@@ -45,6 +47,53 @@ static con_vec world(int i, float x, float y, float z)
     float w = z*ct-y*st;
     return (con_vec){x*cy+w*sy,y*ct+z*st,w*cy-x*sy};
 }
+
+static void check_hands(const con_display *d)
+{
+    con_control s={0};
+    glove_pose hand={0};
+    assert(!glove_place(hand,0,glove_cuffs[0],&s,false,0).visible);
+    assert(glove_curl((con_vec){0},false)==1);
+    assert(glove_curl((con_vec){0},true)==0);
+    bool pad=false;
+    size_t n=sizeof glove_indices/sizeof *glove_indices;
+    assert(GLOVE_RIGHT_START%3==0 && GLOVE_RIGHT_START<n && n%3==0);
+    for (size_t i=0;i<n;i++) {
+        assert(glove_indices[i]<sizeof glove_vertices/sizeof *glove_vertices);
+        dash_vertex v=glove_vertices[glove_indices[i]];
+        if (i>=GLOVE_RIGHT_START && v.x==0 && v.y==1000 && v.z==0 && !v.surface) {
+            pad=true;
+            assert(v.u<0);
+        }
+    }
+    assert(pad);
+    for (int panel=0;panel<3;panel++) {
+        hand.tracked=true;
+        hand.forward=world(panel,0,0,-1);
+        hand.right=world(panel,1,0,0);
+        hand.up=world(panel,0,1,0);
+        for (int i=0;i<con_count(panel,d);i++) {
+            con_rect r=con_box(panel,i,d);
+            con_action k=con_key(panel,i,d);
+            con_vec center=world(panel,((r.x+r.w*.5f)/CON_W-.5f)*CON_WIDTH,
+                                (.5f-(r.y+r.h*.5f)/CON_H)*CON_HEIGHT,con_surface(k));
+            center=glove_add(center,con_mounts[panel].p,1);
+            hand.origin=glove_add(center,hand.forward,.007f-CON_TIP);
+            s.hit=con_pick(d,hand.origin,hand.forward,false);
+            assert(s.hit.key==k);
+            s.active=k;
+            glove_draw g=glove_place(hand,1,glove_cuffs[1],&s,false,.0045f);
+            assert(g.visible && g.curl==0);
+            con_vec p={g.palm[0][3],g.palm[1][3],g.palm[2][3]};
+            con_vec delta=glove_add(glove_add(p,hand.forward,CON_TIP-.0045f),center,-1);
+            assert(fabsf(delta.x)+fabsf(delta.y)+fabsf(delta.z)<.00001f);
+            for (int j=0;j<3;j++) for (int a=0;a<4;a++) assert(isfinite(g.sleeve[j][a]));
+            g=glove_place(hand,1,glove_cuffs[1],&s,true,.0045f);
+            assert(g.palm[0][3]==hand.origin.x && g.palm[1][3]==hand.origin.y && g.palm[2][3]==hand.origin.z);
+        }
+    }
+}
+
 
 static con_hit touch(const con_display *d, int panel, int i, float gap, bool ray)
 {
@@ -90,6 +139,12 @@ int main(int argc, char **argv)
     con_display d={.page=-1,.heading=246,.nav=2,.distance=1840,.range=2000,
         .bearing=27,.heat=63,.group=0,.linked=true,.weapon={"ER Laser","PPC","LRM 10","Gauss"}};
     check_mesh(&d);
+    check_hands(&d);
+    con_display busy={0};
+    for (int i=0;i<CON_BLIPS+10;i++) con_plot(&busy,0,0,CON_NEUTRAL,false);
+    con_plot(&busy,3,0,CON_WAYPOINT,true);
+    assert(busy.count==CON_BLIPS && busy.contacts==CON_BLIPS-1);
+    assert(busy.blips[CON_BLIPS-1].selected && busy.blips[CON_BLIPS-1].x==57);
     for(int hz=60;hz<=120;hz+=30) {
         for(int p=0;p<CON_PANELS;++p)
             for(int i=0;i<con_count(p,&d);++i) press_test(&d,p,i,hz);
@@ -104,6 +159,17 @@ int main(int argc, char **argv)
         }
         printf("%d Hz passed\n",hz);
     }
+    con_display close={0};
+    con_plot(&close,.001f,0,CON_FRIEND,false);
+    con_plot(&close,0,.002f,CON_FOE,false);
+    assert(close.blips[0].x==15 && close.blips[1].y==-15);
+    d.radar=true;
+    con_plot(&d, .45f,.45f,CON_FOE,true);
+    con_plot(&d,-.52f,.24f,CON_FRIEND,false);
+    con_plot(&d,.36f,-.57f,CON_NEUTRAL,false);
+    con_plot(&d,-1,2,CON_WAYPOINT,false);
+    assert(d.count==4 && d.contacts==3 && d.blips[0].x==30 && d.blips[0].y==-30);
+    assert(d.blips[3].x==-25 && d.blips[3].y==-51);
     static uint32_t pixels[CON_STRIDE * CON_H];
     con_picture view={.display=d,.panel=0,.x=211,.y=228,.hover=CON_MAP};
     for(int i=0;i<3;i++) con_draw((con_canvas){pixels+i*CON_W},i,&view);

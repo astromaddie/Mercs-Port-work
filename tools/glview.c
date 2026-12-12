@@ -9617,6 +9617,9 @@ int main(int argc, char **argv)
                     float ly = g_satmap ? 0.0f : g_pl.heading * 3.14159265f / 180.0f;
                     float rcm = g_satmap ? 50000.0f / (float)(1 << g_sat_i) : RADAR_CM[g_radar_i], rr2 = g_satmap ? 320.0f : rad;
                     int nvt = tgt < 0 ? current_nav(NULL) : -1;
+#ifdef MERCS_OPENXR
+                    if (g_vr && con_live.enabled) con_live.radar=true;
+#endif
                     for (q = -1 - g_sim.nav_count; q < g_actor_count + g_sim.bld_count; q++) {
                         float wx, wz, ddx, ddz, ax, ay, bx, by, dd2;
                         int sd = 1, istgt, nvq = -1, set3 = 0;
@@ -9678,6 +9681,10 @@ int main(int argc, char **argv)
                             sp = &g_hs_rtnp[rch];
                             if (istgt) { tnp_sp = &g_hs_rnp[rch]; tnp_x = bx; tnp_y = by; }
                         } else sp = istgt ? (set3 ? &g_hs_rtgt[sd] : &g_hs_rtgp[sd]) : &g_hs_rgp[sd];
+#ifdef MERCS_OPENXR
+                        if (g_vr && con_live.enabled)
+                            con_plot(&con_live,ax,ay,nvq>=0 ? CON_WAYPOINT : sd,istgt);
+#endif
                         if (sp->tex) hud_draw(g_hud, sp, bx, by, NULL);
                         else if (nvq < 0) hud_rect(g_hud, bx - 1.5f, by - 1.5f, 3.0f, 3.0f, blipc);
                         if (nvq < 0 && !istgt) { if (q >= g_actor_count) nblip_t++; else nblip_u++; }

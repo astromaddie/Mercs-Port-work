@@ -8,6 +8,7 @@
  * use the same centre, orientation and key rectangles. */
 enum { CON_LEFT, CON_MIDDLE, CON_RIGHT, CON_PANELS };
 enum { CON_W = 384, CON_H = 352, CON_STRIDE = CON_W * CON_PANELS };
+#define CON_TIP .10f
 #define CON_WIDTH .2952f
 #define CON_HEIGHT .2862f
 typedef struct { float x, y, z; } con_vec;
@@ -26,13 +27,42 @@ typedef enum {
     CON_ROW7, CON_ROW8, CON_ROW9, CON_BACK
 } con_action;
 typedef struct { int x, y, w, h; } con_rect;
+enum { CON_FRIEND, CON_FOE, CON_NEUTRAL, CON_WAYPOINT, CON_BLIPS=128 };
 typedef struct {
+    int8_t x, y;
+    uint8_t kind, selected;
+} con_blip;
+
+typedef struct {
+    con_blip blips[CON_BLIPS];
+    int count, contacts;
+    bool radar;
     int heading, nav, distance, range, bearing, heat, group, selected, page, rows;
     bool enabled, map, autopilot, goals, shutdown, linked, override, zoom, startup, status, lit[9];
     char weapon[4][14], row[10][22];
     int number[10];
 } con_display;
 extern con_display con_live;
+
+/* The HUD has already applied this game's visibility and range rules.
+ * Quantize at panel resolution so subpixel motion doesn't dirty the atlas. */
+static inline void con_plot(con_display *d, float x, float forward, int kind, bool selected)
+{
+    if (!isfinite(x) || !isfinite(forward)) return;
+    float length=hypotf(x,forward);
+    // Reserve the centre for the player's chevron. Keep bearings unchanged.
+    if (!isfinite(length)) return;
+    float scale=(15.f+42.f*fminf(1,length))/fmaxf(.00001f,length);
+    int slot=d->count;
+    if (slot==CON_BLIPS) {
+        if (!selected) return;
+        slot--;
+        if (d->blips[slot].kind!=CON_WAYPOINT) --d->contacts;
+    } else ++d->count;
+    d->blips[slot]=(con_blip){(int8_t)lrintf(x*scale),(int8_t)lrintf(-forward*scale),
+                              (uint8_t)kind,selected};
+    if (kind!=CON_WAYPOINT) ++d->contacts;
+}
 
 typedef struct {
     int panel, x, y;
@@ -106,7 +136,7 @@ static inline con_hit con_pick(const con_display *d, con_vec origin, con_vec ray
         for (int j=0; j<=count; ++j) {
             con_action key = j<count ? con_key(i,j,d) : CON_NONE;
             float depth = con_surface(key);
-            float t = pointer ? (depth-o.z)/v.z : .10f;
+            float t = pointer ? (depth-o.z)/v.z : CON_TIP;
             float gap = o.z + t*v.z - depth;
             if (t<0 || t>=near || (!pointer && (gap>.085f || gap<-.05f))) continue;
             float u = .5f + (o.x + t*v.x)/CON_WIDTH;

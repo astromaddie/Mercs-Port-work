@@ -2,6 +2,7 @@
 #define XR_CONSOLE_ART_H
 #include "xr_console.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* A cockpit face is drawn only when its instruments or contact change.
@@ -81,6 +82,59 @@ static void con_text(con_canvas a, int x, int y, int k, const char *str, unsigne
     }
 }
 
+static void con_scope(con_canvas a, const con_display *d)
+{
+    for (int r=29;r<=57;r+=14) con_ring(a,111,135,r,C_DIM);
+    con_fill(a,51,135,121,1,C_DIM);
+    con_fill(a,111,75,1,121,C_DIM);
+    // Preserve the independent waypoint when the HUD is hidden or the
+    // satellite map draws its navigation markers outside the contact loop.
+    if (d->nav>=0) {
+        float angle=(d->bearing+(d->map?d->heading:0))*.01745329f;
+        float r=fminf(57,15.f+42.f*d->distance/fmaxf(1,d->range));
+        con_ring(a,111+(int)lrintf(r*sinf(angle)),135-(int)lrintf(r*cosf(angle)),6,C_GOLD);
+    }
+    for (int i=0;i<d->count;i++) {
+        con_blip b=d->blips[i];
+        int x=111+b.x, y=135+b.y;
+        con_fill(a,x-4,y-4,9,9,C_BLACK);
+        switch (b.kind) {
+        case CON_FRIEND:
+            con_fill(a,x-2,y-4,5,9,C_GREEN);
+            con_fill(a,x-4,y-2,9,5,C_GREEN);
+            break;
+        case CON_FOE:
+            for (int j=0;j<5;j++) con_fill(a,x-j,y-5+j*2,1+2*j,2,0xff6752);
+            break;
+        case CON_WAYPOINT:
+            for (int j=-4;j<=4;j++) {
+                int width=4-abs(j);
+                con_fill(a,x-width,y+j,2*width+1,1,C_GOLD);
+            }
+            break;
+        default:
+            con_fill(a,x-3,y-3,7,7,C_WHITE);
+        }
+    }
+    // The map is north-up, the normal radar faces along the legs.
+    float angle=d->map?d->heading*.01745329f:0;
+    float ca=cosf(angle), sa=sinf(angle);
+    for (int i=-6;i<=6;i++) {
+        int y=abs(i)*2-6;
+        con_fill(a,110+(int)lrintf(i*ca-y*sa),134+(int)lrintf(i*sa+y*ca),3,3,C_GREEN);
+    }
+    for (int i=0;i<d->count;i++) {
+        con_blip b=d->blips[i];
+        if (!b.selected) continue;
+        for (int side=-1;side<=1;side+=2) {
+            int x=111+b.x+side*8, y=135+b.y;
+            con_fill(a,x-1,y-7,2,15,C_WHITE);
+            con_fill(a,x-(side>0?4:0),y-7,5,2,C_WHITE);
+            con_fill(a,x-(side>0?4:0),y+6,5,2,C_WHITE);
+        }
+    }
+}
+
 static void con_draw(con_canvas a, int panel, const con_picture *pic)
 {
     const con_display *d=&pic->display;
@@ -102,20 +156,16 @@ static void con_draw(con_canvas a, int panel, const con_picture *pic)
         for(int i=64;i<59+height;i+=5) con_fill(a,40,i,304,1,0x0b3025);
     }
     if (panel==CON_LEFT) {
-        for(int r=20;r<=60;r+=20) con_ring(a,111,135,r,C_DIM);
-        con_fill(a,51,135,121,1,C_DIM); con_fill(a,111,75,1,121,C_DIM);
-        for(int j=0;j<10;j++) {
-            con_pixel(a,111+j,125+j*2,C_GREEN); con_pixel(a,111-j,125+j*2,C_GREEN);
-            con_pixel(a,111+j,126+j*2,C_GREEN); con_pixel(a,111-j,126+j*2,C_GREEN);
-        }
+        con_scope(a,d);
         if (d->nav>=0) {
-            float ang=d->bearing*.01745329f;
-            int r=(int)fminf(55,55.f*d->distance/fmaxf(1,d->range));
-            con_fill(a,107+(int)(r*sinf(ang)),131+(int)(r*cosf(ang)),9,9,C_GOLD);
             snprintf(str,sizeof str,"NAV %02d",d->nav+1);
-        } else strcpy(str,"NAV --");
-        con_text(a,257,77,3,str,C_GREEN);
-        if (d->nav>=0) snprintf(str,sizeof str,"%d m",d->distance); else strcpy(str,"-- m");
+            con_text(a,257,77,3,str,C_GREEN);
+            snprintf(str,sizeof str,"%d m",d->distance);
+        } else {
+            con_text(a,257,77,3,"RADAR",C_GREEN);
+            if (d->radar) snprintf(str,sizeof str,"%d %s",d->contacts,d->contacts==1?"contact":"contacts");
+            else strcpy(str,"Standby");
+        }
         con_text(a,257,105,2,str,C_GREEN);
         snprintf(str,sizeof str,"RNG %d m",d->range);
         con_text(a,257,137,2,str,C_GREEN);
