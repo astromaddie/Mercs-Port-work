@@ -181,7 +181,11 @@ static FILE *im_open_game_file(const char *rel)
 }
 static float      g_eye_pan_velocity, g_eye_tilt_velocity;
 static float      g_eye_pan, g_eye_tilt, g_zoom = 1.0f;   /* pilot_pan / pilot_tilt / zoom_factor (the cockpit view) */
+#ifdef MERCS_OPENXR
+#define A(name) (panel_action ? !strcmp(panel_action, name) : (g_im_ok && im_action(&g_im, name, k, e.key.mod)))
+#else
 #define A(name) (g_im_ok && im_action(&g_im, name, k, e.key.mod))
+#endif
 /* the port's own development keys in a mission (G free camera, [ ] fog density): only with MW2_DEBUG_KEYS=1 - in play
  * every key belongs to GAMEKEY.MAP / INPUT.MAP (user report 2026-10-23: rebinding to G dropped the piloting) */
 static int dbg_keys(void) { static int v = -1; if (v < 0) v = getenv("MERCS_DEBUG_KEYS") && atoi(getenv("MERCS_DEBUG_KEYS")) > 0; return v; }
@@ -6203,20 +6207,120 @@ static void vr_mission_input(void)
     }
 }
 
+/* Named panel actions enter the normal dispatch once, before the SDL queue.
+ * The command computer already interprets its own numbered rows. */
+static bool console_zoom;
+static bool console_event(SDL_Event *event, const char **action)
+{
+    static const char *const actions[] = {
+        [CON_OUT]="RADAR_ZOOM_OUT", [CON_MAP]="RADAR_MAP_TOGGLE", [CON_IN]="RADAR_ZOOM_IN",
+        [CON_NAV]="NEXT_NAVPOINT", [CON_AUTO]="TOGGLE_AUTOPILOT", [CON_GOALS]="DISPLAY_OBJECTIVES",
+        [CON_STATUS]="USER_MENU", [CON_COMMS]="ALL_PT_MENU", [CON_POWER]="SHUTDOWN_MECH",
+        [CON_OVERRIDE]="OVERRIDE_SHUTDOWN", [CON_EJECT]="EJECT",
+        [CON_GROUP1]="ADD_WEAPON_TO_GROUP_1", [CON_GROUP2]="ADD_WEAPON_TO_GROUP_2",
+        [CON_GROUP3]="ADD_WEAPON_TO_GROUP_3", [CON_LINK]="TOGGLE_GROUP_FIRE"
+    };
+    *action = NULL;
+    con_action key = g_vr_frame.input.console;
+    g_vr_frame.input.console = CON_NONE;
+    if (!key || !g_sim_ok || !g_pl_ok || g_mm_depth || g_paused || g_sim.over ||
+        g_sim.ending || g_sim.player_unit.destroyed || !g_vr_frame.focused) return false;
+    if (key >= CON_GROUP1 && key <= CON_GROUP3 &&
+        (g_sel_weapon < 0 || g_sel_weapon >= g_sim.player_unit.weapon_count || g_sel_weapon >= 32)) return false;
+    if (key == CON_ZOOM) {
+        console_zoom = !console_zoom;
+        return false;
+    }
+    if (key == CON_CYCLE) {
+        if (g_sim.player_unit.weapon_count > 0) g_sel_weapon = mercs_weapon_next(&g_sim.player_unit, g_sel_weapon, 0, 0);
+        return false;
+    }
+    *event = (SDL_Event){.type=SDL_EVENT_KEY_DOWN};
+    event->key.down = true;
+    if (key >= CON_ROW1) {
+        if (g_cc_page < 0 || g_cc_page != con_live.page) return false;
+        if (key == CON_BACK) event->key.key = SDLK_ESCAPE;
+        else {
+            int row = key-CON_ROW1;
+            if (row >= con_live.rows) return false;
+            event->key.key = SDLK_0 + con_live.number[row];
+        }
+    } else {
+        *action = actions[key];
+    }
+    return true;
+}
+
+static void console_instruments(void)
+{
+    con_display d = {.page=-1,.nav=-1};
+    if (!g_sim_ok || !g_pl_ok || g_mm_depth || g_paused || g_sim.over ||
+        g_sim.ending || g_sim.player_unit.destroyed) {
+        con_live = d;
+        console_zoom = false;
+        return;
+    }
+    const combat_unit *pu = &g_sim.player_unit;
+    d.enabled = true;
+    d.zoom = console_zoom;
+    d.heading = ((int)lrintf(g_pl.heading) % 360 + 360) % 360;
+    d.range = g_satmap ? (int)(500.f/(1<<g_sat_i)) : (int)(RADAR_CM[g_radar_i]/100.f);
+    d.autopilot = g_autopilot;
+    d.map = g_satmap;
+    d.goals = g_show_objectives;
+    d.linked = g_group_fire;
+    d.group = -1;
+    d.startup = g_sim.now < g_sim.player_online_at && !getenv("MERCS_NO_STARTUP");
+    d.heat = (int)fmaxf(0,fminf(999,pu->heat));
+    d.shutdown = pu->shutdown;
+    d.override = pu->override;
+    if (g_nav_sel >= 0 && g_nav_sel < g_sim.nav_count) {
+        float dx = g_sim.navs[g_nav_sel].x - g_pl.origin[0];
+        float dz = g_sim.navs[g_nav_sel].z - g_pl.origin[2];
+        d.nav = g_nav_sel;
+        d.distance = (int)(hypotf(dx,dz)/100.f);
+        d.bearing = (int)(atan2f(dx,dz)*57.29578f - g_pl.heading);
+    }
+    if (g_sel_weapon >= 0 && g_sel_weapon < pu->weapon_count) {
+        d.selected = g_sel_weapon;
+        d.group = current_weapon_group();
+        for (int i=0; i<4 && g_sel_weapon+i<pu->weapon_count; ++i) {
+            int w = pu->weapons[g_sel_weapon+i].weapon;
+            snprintf(d.weapon[i], sizeof d.weapon[i], "%.13s", ((unsigned)w < sizeof sim_weapon_short / sizeof *sim_weapon_short ? sim_weapon_short[w] : "--"));
+        }
+    }
+    if (g_cc_page >= 0) {
+        cc_row lines[10];
+        char title[32];
+        float rect[4], fraction;
+        int rows;
+        int n = cc_rows(g_cc_page,title,sizeof title,lines,&rows,rect,&fraction);
+        d.page = g_cc_page;
+        d.status = g_cc_page == CC_SYSTEMS;
+        for (int i=0;i<n && d.rows<9;++i) {
+            if (lines[i].num <= 0 || lines[i].num > 9) continue;
+            d.lit[d.rows] = !strcmp(lines[i].val,"On");
+            d.number[d.rows]=lines[i].num;
+            snprintf(d.row[d.rows],sizeof d.row[0],"%.*s",n>6?13:21,lines[i].text);
+            ++d.rows;
+        }
+    }
+    con_live = d;
+}
+
 static void vr_draw_world(glr *r, const glr_view *v, int w, int h)
 {
-    static const float black[4] = {0, 0, 0, 1};
+    console_instruments();
     static const float transparent[4] = {0, 0, 0, 0};
     const bool panel_view = g_satmap || !VIEW_IN_COCKPIT || !v->free_cam;
-    rb_xr_menu(g_mm_depth || panel_view);
-    for (int i = 0; i < MERCS_XR_EYES; ++i) {
-        const mercs_vr_eye *eye = &g_vr_frame.eyes[i];
-        rb_xr_target(i, eye->width, eye->height);
-        if (panel_view) {
-            rb_viewport(0, 0, eye->width, eye->height);
-            rb_scissor(0, 0, 0, 0, 0);
-            rb_clear(black, 1, 1);
-        } else {
+    /* The satellite map still accepts commands from the seated panels. */
+    rb_xr_menu(g_mm_depth || (panel_view && !g_satmap));
+    if (panel_view) {
+        rb_xr_blank_eyes(&g_vr_frame);
+    } else {
+        for (int i = 0; i < MERCS_XR_EYES; ++i) {
+            const mercs_vr_eye *eye = &g_vr_frame.eyes[i];
+            rb_xr_target(i, eye->width, eye->height);
             glr_view view = *v;
             const glr_vr_camera camera = vr_camera(eye, v->eye, v->look_yaw);
             view.vr_camera = &camera;
@@ -6717,7 +6821,12 @@ int main(int argc, char **argv)
         /* the system's shortcuts off while the mission is played in front (see syskeys_update) */
         syskeys_update(win, g_world && !g_mm_depth && !g_paused && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)
                       && !(SDL_GetModState() & SDL_KMOD_GUI));   /* Cmd held: the system gets its shortcuts back (Cmd+Tab, Cmd+Shift+4 ...) */
+#ifdef MERCS_OPENXR
+        const char *panel_action = NULL;
+        while ((g_vr && console_event(&e, &panel_action)) || SDL_PollEvent(&e)) {
+#else
         while (SDL_PollEvent(&e)) {
+#endif
             if (e.type == SDL_EVENT_QUIT) running = 0;
             else if ((g_mm_depth || g_paused) && (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL)
                      && !(e.type == SDL_EVENT_MOUSE_MOTION && g_mm_depth && !g_paused && g_im_menu_mouse)) continue;   /* controls off (0x1003a3c0); the mouse driver still moves for menu controls on it */

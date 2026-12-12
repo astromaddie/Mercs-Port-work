@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include "xr_pilot.h"
+#include "xr_console.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,6 +18,7 @@ typedef enum {
 
 typedef struct {
     float move_x, move_y, aim_x, aim_y, panel_x, panel_y;
+    con_action console;
     float motion_x, motion_y;
     bool pointing;
     bool held[VR_BUTTON_COUNT], pressed[VR_BUTTON_COUNT];

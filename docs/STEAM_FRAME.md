@@ -28,7 +28,7 @@ Register the launcher as a regular non-Steam VR shortcut using the ARM64 Steam L
 | Right Menu | Open or close the pause menu |
 | Hold Left View | Recenter the seated view |
 | Right Grip | Hold for motion aim in Hybrid, hold to reposition in Motion |
-| Left Grip | Stop in Persistent throttle mode |
+| Left Grip | Point at a panel to interact, or squeeze away from panels to stop in Persistent throttle mode |
 | Left Stick Click | Turn the legs to match the torso |
 | Right Stick Click | Center the torso and level the aim |
 | B | Target the nearest enemy |
@@ -42,10 +42,29 @@ Open Pilot Controls in the pause menu. D-pad up and down choose a row, left and 
 
 Hybrid starts with stick aiming. Let go of the stick to keep the current angle. Hold the right grip and rotate your wrist for smaller adjustments. Release it to rest your hand. Motion reverses the grip behaviour so you can aim continuously. Classic keeps the original stick behaviour for this port. I set motion sensitivity to 75% and smoothing to 25 ms by default.
 
-Direct throttle follows the stick. Persistent throttle holds speed demand when you let go. To reverse, pull back to zero, release the stick, then pull back again. Left grip cuts throttle, and the mech slows according to its usual handling.
+Direct throttle follows the stick. Persistent throttle holds speed demand when you let go. To reverse, pull back to zero, release the stick, then pull back again. Away from the panels, left grip cuts throttle, and the mech slows according to its usual handling.
 
 I ran `cc -std=c99 -Isrc tests/test_xr_pilot.c -lm -o /tmp/test-pilot && /tmp/test-pilot` at simulated rates of 60, 90 and 120 Hz. A 20° wrist turn across the angle wrap with an 8° downward tilt requested 15° right and 6° down at each rate. The test also checks grip release, tracking loss, stick centering and the zero throttle detent.
 
+### Cockpit buttons
+
+Look down to see three panels fixed to the seat. Point the right controller at a button, hold the left grip, then click the right trigger. With persistent throttle, squeeze while pointing at the panel. Squeezing elsewhere keeps the brake engaged until release.
+
+For direct touch, bring the right controller toward a key without squeezing the left grip. The contact point sits 10 cm ahead along the aim ray. Pull back before pressing again. Both triggers stop firing while you interact. Release them before returning to combat.
+
+| Panel | Controls |
+| --- | --- |
+| Navigation | Change range, toggle the satellite map, advance to the next nav point, toggle autopilot or show objectives. |
+| Systems | Read heat and power state, open Status or Comms, and choose rows or Back. Hold Power or Override for 0.8 seconds. Hold Eject for 1.5 seconds. Moving off the key cancels a hold. |
+| Fire Control | Cycle selects the next weapon. Group 1, 2 and 3 assign it to a group. Link switches between chain and group fire. Zoom shows a magnified view on the right panel. |
+
+The side panels face inward by 29 degrees. Each panel uses a separate OpenXR quad and samples the same shared texture. Zoom crops the forward view from the left eye into a monitor visible to both eyes. It leaves the main view unchanged.
+
+Run `cc -std=c99 -Isrc tests/test_xr_console.c -lm -o /tmp/test-console && /tmp/test-console` to check presses and holds at 60, 90 and 120 Hz.
+
+On Frame, I tested BET1SCN1 with scripted controller poses and inputs. All 15 pointer clicks and one direct press registered. The run covered opening and closing the map, switching groups and entering and leaving Zoom. The runtime accepted five layers and six with Zoom. Physical reach, vibration and readability still need a wear test.
+
+During this short run, the satellite map usually requested 16.7 to 25 ms per frame. The cockpit returned to 8.3 ms after closing the map.
 
 ## Menu and restart check
 
