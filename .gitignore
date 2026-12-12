@@ -67,3 +67,5 @@ __pycache__/
 /docs/research/private-exports/
 
 /mercs-vr
+/Install-*-Frame.pyz*
+/installer/__pycache__/

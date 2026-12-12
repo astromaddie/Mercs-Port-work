@@ -4,58 +4,34 @@ I adapted [BatMahn’s Mercs-Port](https://github.com/BatMahn/Mercs-Port) for se
 
 Mission Select reads the playable DOS missions from your retail disc. You can fly them as practice sorties without touching your desktop career. If a mission needs a roster, I use a stock Stalker. Otherwise you get the mission’s own mech.
 
-You’ll need your original Mercenaries retail CD. This repo doesn’t include game data or a ready-to-run build.
+You’ll need your own copy of the original Mercenaries retail CD. I’ve included an installer you can build locally. Game data stays on your computer and the Frame.
 
-## Get the source
+## Install from your disc
 
-This repo contains the full port source. For the desktop game, see the [original README and credits](README.desktop.md).
-
-```sh
-git clone https://github.com/astromaddie/Mercs-Port-work.git mercs-frame
-cd mercs-frame
-```
-
-## Build for Steam Frame
-
-I cross-compile on Linux. WSL2 works too. You’ll need Git, Make, CMake, Ninja, `pkg-config` and the `aarch64-linux-gnu` GCC and G++ cross-compilers.
-
-Set `pulse` and `xr` below to your ARM64 development directories. The first needs `lib/pkgconfig/libpulse.pc` and the second needs the OpenXR headers and `lib/libopenxr_loader.so.1`. Use a fresh SDL checkout because the build script patches it to render directly to the OpenXR eye images.
+On Ubuntu 24.04 or WSL2, start in a fresh clone of this repo. Set up SSH to the Frame and check that `ssh steamos@HOSTNAME` works. Replace `HOSTNAME` with your Frame’s address.
 
 ```sh
-pulse=/path/to/pulse-arm64
-xr=/path/to/openxr-arm64
-sdl="$PWD/../sdl-arm64"
-
-git clone https://github.com/libsdl-org/SDL.git ../SDL
-git -C ../SDL checkout --detach 4578269dbafef4b8bad41f42297d8516e5d1b223
-PKG_CONFIG_PATH="$pulse/lib/pkgconfig" \
-  bash scripts/build_frame_sdl.sh ../SDL ../sdl-build "$sdl"
-
-make -j8 mercs-vr CC=aarch64-linux-gnu-gcc \
-  SDL3_DIR="$sdl" OPENXR_DIR="$xr"
-
-mkdir -p package
-install -m755 mercs-vr package/mercs-vr
-install -m755 scripts/launch_frame_vr.sh package/
-cp -L "$sdl/lib/libSDL3.so.0" "$xr/lib/libopenxr_loader.so.1" package/
+sudo apt install git curl make cmake ninja-build pkg-config python3 openssh-client \
+  gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libvulkan-dev libwayland-dev
+bash install.sh "/path/to/disc.cue" steamos@HOSTNAME
 ```
 
-Include the SDL and OpenXR license files from your dependency checkouts in `package/`.
+You can also pass a ZIP containing one BIN/CUE pair, an ISO, an extracted disc or a prepared game folder containing `cd/`. For mixed-mode discs use a single MODE1/2352 BIN and its CUE to keep the music. An ISO only has the data track.
 
-## Install on the Frame
+The VR changes are already in this source tree. The script builds the mission executable in a temporary directory. It builds the patched SDL runtime and the OpenXR loader, then packages everything in `Install-Mercs-Frame.pyz`. Your original files stay untouched.
 
-Use `~/.local/share/mercs-frame-vr/` as the base directory. Copy the contents of `package/` into `app/` under that directory and keep the executable permissions.
+Close any games on the Frame before confirming. The installer checks the transfer before replacing the app. It keeps existing game files and saves. A new library entry needs a Steam restart. Existing shortcuts keep their settings. If you have several Steam profiles, use `--files-only` and follow the shortcut instructions under [Install on the Frame](#install-on-the-frame).
 
-Copy the full disc into `game/cd/`. Keep the [original folder layout](FOLDER_SETUP.md) so these files land here.
+## Reuse the installer
 
-```text
-game/cd/PRODUCT.INI
-game/cd/MERCS/MW2.PRJ
+Run `bash install.sh --build-only` to make the installer without connecting to a headset. You can move the resulting file to another computer with Python 3.9+ and OpenSSH. On Windows, use `py -3` in place of `python3`.
+
+```sh
+python3 Install-Mercs-Frame.pyz "/path/to/backup.zip" --check
+python3 Install-Mercs-Frame.pyz "/path/to/backup.zip" steamos@HOSTNAME
 ```
 
-Optional WAV tracks go in `game/music/`. If you already have a game folder, you can point `MERCS_GAME_DIR` at the folder containing `cd/`.
-
-Add `app/launch_frame_vr.sh` to Steam as a non-Steam VR shortcut. Select the ARM64 Steam Linux Runtime 4 (`SteamLinuxRuntime_4-arm64`). Leave the launch options empty for Mission Select, or pass `BET1SCN1` to jump straight into a mission.
+The first command checks the installer and disc locally. The second asks before installing. For a disc image, allow about 2 GB of temporary space on your computer and 1 GB free on the Frame.
 
 ## First flight
 
@@ -77,3 +53,55 @@ I measured 120.00 stereo frames per second in `BET1SCN1` at 2064 × 2064 per eye
 [Frame controls and build notes](docs/STEAM_FRAME.md) · [Third-party notices](THIRD_PARTY.md)
 
 Other Steam Frame ports · [31st Century Combat](https://github.com/astromaddie/MW2-Port-work) · [Ghost Bear’s Legacy](https://github.com/astromaddie/GBL-Port-work)
+
+## Manual build
+
+This repo contains the full port source. For the desktop game, see the [original README and credits](README.desktop.md).
+
+```sh
+git clone https://github.com/astromaddie/Mercs-Port-work.git mercs-frame
+cd mercs-frame
+```
+
+### Build for Steam Frame
+
+I cross-compile on Linux. WSL2 works too. You’ll need Git, Make, CMake, Ninja, `pkg-config` and the `aarch64-linux-gnu` GCC and G++ cross-compilers.
+
+Set `pulse` and `xr` below to your ARM64 development directories. The first needs `lib/pkgconfig/libpulse.pc` and the second needs the OpenXR headers and `lib/libopenxr_loader.so.1`. Use a fresh SDL checkout because the build script patches it to render directly to the OpenXR eye images.
+
+```sh
+pulse=/path/to/pulse-arm64
+xr=/path/to/openxr-arm64
+sdl="$PWD/../sdl-arm64"
+
+git clone https://github.com/libsdl-org/SDL.git ../SDL
+git -C ../SDL checkout --detach 4578269dbafef4b8bad41f42297d8516e5d1b223
+PKG_CONFIG_PATH="$pulse/lib/pkgconfig" \
+  bash scripts/build_frame_sdl.sh ../SDL ../sdl-build "$sdl"
+
+sed -i "s|^prefix=.*|prefix=$sdl|" "$sdl/lib/pkgconfig/sdl3.pc"
+make -j8 mercs-vr CC=aarch64-linux-gnu-gcc \
+  SDL3_DIR="$sdl" OPENXR_DIR="$xr"
+
+mkdir -p package
+install -m755 mercs-vr package/mercs-vr
+install -m755 scripts/launch_frame_vr.sh package/
+cp -L "$sdl/lib/libSDL3.so.0" "$xr/lib/libopenxr_loader.so.1" package/
+```
+
+Include the SDL and OpenXR license files from your dependency checkouts in `package/`.
+
+### Install on the Frame
+
+Use `~/.local/share/mercs-frame-vr/` as the base directory. Copy the contents of `package/` into `app/` under that directory and keep the executable permissions.
+
+Copy the full disc into `game/cd/`. Keep the [original folder layout](FOLDER_SETUP.md) so these files land here.
+
+```text
+game/cd/PRODUCT.INI
+game/cd/MERCS/MW2.PRJ
+```
+
+Optional WAV tracks go in `game/music/`. If you already have a game folder, you can point `MERCS_GAME_DIR` at the folder containing `cd/`.
+
+Add `app/launch_frame_vr.sh` to Steam as a non-Steam VR shortcut. Select the ARM64 Steam Linux Runtime 4 (`SteamLinuxRuntime_4-arm64`). Leave the launch options empty for Mission Select, or pass `BET1SCN1` to jump straight into a mission.

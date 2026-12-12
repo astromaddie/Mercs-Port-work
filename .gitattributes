@@ -1,3 +1,6 @@
 /scripts/build_frame_sdl.sh text eol=lf
 /scripts/launch_frame_vr.sh text eol=lf
 /scripts/steam_frame_sdl.patch text eol=lf
+/install.sh text eol=lf
+/installer/*.sh text eol=lf
+/installer/*.py text eol=lf
