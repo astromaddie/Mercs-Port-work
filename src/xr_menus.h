@@ -17,7 +17,7 @@ typedef struct {
 } mercs_vr_catalog;
 
 typedef enum {
-    MERCS_VR_FLIGHT, MERCS_VR_MISSIONS, MERCS_VR_BRIEFING, MERCS_VR_PAUSE, MERCS_VR_RESULT
+    MERCS_VR_FLIGHT, MERCS_VR_MISSIONS, MERCS_VR_BRIEFING, MERCS_VR_PAUSE, MERCS_VR_RESULT, MERCS_VR_PILOT
 } mercs_vr_menu_page;
 
 typedef enum {

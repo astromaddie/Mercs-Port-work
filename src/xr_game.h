@@ -2,6 +2,7 @@
 #define MERCS_XR_GAME_H
 
 #include <stdbool.h>
+#include "xr_pilot.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -11,11 +12,12 @@ enum { MERCS_XR_HUD_WIDTH = 1024, MERCS_XR_HUD_HEIGHT = 768 };
 typedef enum {
     VR_FIRE, VR_GROUP_FIRE, VR_JUMP, VR_BACK, VR_WEAPON, VR_TARGET,
     VR_INSPECT, VR_GROUP, VR_NAV, VR_PREV_TARGET, VR_UP, VR_DOWN,
-    VR_MENU, VR_RECENTER, VR_BUTTON_COUNT
+    VR_MENU, VR_RECENTER, VR_ALIGN, VR_CENTER, VR_PRECISION, VR_STOP, VR_BUTTON_COUNT
 } mercs_vr_button;
 
 typedef struct {
     float move_x, move_y, aim_x, aim_y, panel_x, panel_y;
+    float motion_x, motion_y;
     bool pointing;
     bool held[VR_BUTTON_COUNT], pressed[VR_BUTTON_COUNT];
 } mercs_vr_input;

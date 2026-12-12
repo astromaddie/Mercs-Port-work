@@ -8,6 +8,48 @@
 #include <stdlib.h>
 #include <time.h>
 
+pilot_settings pilot = PILOT_DEFAULTS;
+
+static const char pilot_format[] =
+    "[vr]\naim_mode = %d\nmotion_sensitivity = %d\nmotion_smoothing_ms = %d\n"
+    "stick_speed = %d\npersistent_throttle = %d\n";
+
+static bool pilot_path(char *path, size_t size)
+{
+    char *dir = SDL_GetPrefPath("MechWarrior", "Frame");
+    if (!dir) return false;
+    int n = snprintf(path, size, "%spilot.toml", dir);
+    SDL_free(dir);
+    return n > 0 && (size_t)n < size;
+}
+
+static void pilot_load(void)
+{
+    char path[1024];
+    if (!pilot_path(path, sizeof path)) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    pilot_settings p;
+    if (fscanf(f, pilot_format, &p.mode, &p.sensitivity, &p.smoothing,
+               &p.stick_speed, &p.persistent) == 5 && pilot_valid(p)) pilot = p;
+    fclose(f);
+}
+
+void pilot_save(void)
+{
+    char path[1024], tmp[1032];
+    if (!pilot_path(path, sizeof path)) return;
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (f) {
+        int n = fprintf(f, pilot_format, pilot.mode, pilot.sensitivity, pilot.smoothing,
+                        pilot.stick_speed, pilot.persistent);
+        if (fclose(f) == 0 && n > 0 && rename(tmp, path) == 0) return;
+        remove(tmp);
+    }
+    fprintf(stderr, "[openxr] Could not save pilot settings to %s\n", path);
+}
+
 #define FRAME_PROFILE "/interaction_profiles/valve/frame_controller_valve"
 #define FRAME_EXTENSION "XR_VALVE_frame_controller_interaction"
 
@@ -67,6 +109,7 @@ struct mercs_xr_game {
     XrInstance instance;
     XrSystemId system;
     XrSession session;
+    pilot_state wrist;
     XrSpace local, pointer_space;
     XrActionSet actions;
     XrAction buttons[VR_BUTTON_COUNT], sticks[2], pointer;
@@ -104,6 +147,7 @@ mercs_xr_game *mercs_xr_new(void)
 {
     mercs_xr_game *xr = calloc(1, sizeof *xr);
     if (xr) {
+        pilot_load();
         if (!SDL_GetHint(SDL_HINT_OPENXR_LIBRARY))
             SDL_SetHint(SDL_HINT_OPENXR_LIBRARY, "libopenxr_loader.so.1");
         xr->smoke = getenv("MERCS_VR_SMOKE") != NULL;
@@ -155,7 +199,11 @@ static bool setup_input(mercs_xr_game *xr)
         [VR_UP] = {"up", "Menu Up", "/user/hand/left/input/dpad_up/click"},
         [VR_DOWN] = {"down", "Menu Down", "/user/hand/left/input/dpad_down/click"},
         [VR_MENU] = {"pause", "Pause Menu", "/user/hand/right/input/menu/click"},
-        [VR_RECENTER] = {"view", "Back or Recenter", "/user/hand/left/input/view/click"}
+        [VR_RECENTER] = {"view", "Back or Recenter", "/user/hand/left/input/view/click"},
+        [VR_ALIGN] = {"align", "Align Legs", "/user/hand/left/input/thumbstick/click"},
+        [VR_CENTER] = {"center", "Center Torso", "/user/hand/right/input/thumbstick/click"},
+        [VR_PRECISION] = {"precision", "Motion Aim", "/user/hand/right/input/squeeze/value"},
+        [VR_STOP] = {"stop", "Stop Throttle", "/user/hand/left/input/squeeze/value"}
     };
     const XrActionSetCreateInfo set = {
         .type = XR_TYPE_ACTION_SET_CREATE_INFO, .actionSetName = "flight", .localizedActionSetName = "Flight"
@@ -167,7 +215,8 @@ static bool setup_input(mercs_xr_game *xr)
     };
     if (!checked(xrCreateActionSet(xr->instance, &set, &xr->actions), "xrCreateActionSet")) return false;
     for (int i = 0; i < VR_BUTTON_COUNT; ++i) {
-        if (!action(xr, &xr->buttons[i], &bindings[i], XR_ACTION_TYPE_BOOLEAN_INPUT,
+        if (!action(xr, &xr->buttons[i], &bindings[i],
+                    i == VR_PRECISION || i == VR_STOP ? XR_ACTION_TYPE_FLOAT_INPUT : XR_ACTION_TYPE_BOOLEAN_INPUT,
                     buttons[i].name, buttons[i].label, buttons[i].path)) return false;
     }
     if (!action(xr, &xr->sticks[0], &bindings[VR_BUTTON_COUNT], XR_ACTION_TYPE_VECTOR2F_INPUT,
@@ -309,6 +358,7 @@ static bool events(mercs_xr_game *xr)
         if (!xr->focused) {
             xr->input = (mercs_vr_input){0};
             xr->armed = false;
+            xr->wrist = (pilot_state){0};
             xr->view_down = xr->focused_since = 0;
         }
         if (state == XR_SESSION_STATE_READY) {
@@ -336,9 +386,20 @@ static mercs_vr_input poll_input(mercs_xr_game *xr)
     mercs_vr_input next = {0};
     const XrActiveActionSet active = {.actionSet = xr->actions};
     const XrActionsSyncInfo sync = {.type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active};
-    if (!xr->focused || xrSyncActions(xr->session, &sync) != XR_SUCCESS) return next;
+    if (!xr->focused || xrSyncActions(xr->session, &sync) != XR_SUCCESS) {
+        xr->armed = false;
+        xr->wrist.anchored = false;
+        return next;
+    }
     XrActionStateGetInfo get = {.type = XR_TYPE_ACTION_STATE_GET_INFO};
     for (int i = 0; i < VR_BUTTON_COUNT; ++i) {
+        if (i == VR_PRECISION || i == VR_STOP) {
+            XrActionStateFloat grip = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+            get.action = xr->buttons[i];
+            if (xrGetActionStateFloat(xr->session, &get, &grip) == XR_SUCCESS && grip.isActive)
+                next.held[i] = grip.currentState >= (xr->input.held[i] ? .35f : .60f);
+            continue;
+        }
         XrActionStateBoolean value = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
         get.action = xr->buttons[i];
         if (xrGetActionStateBoolean(xr->session, &get, &value) == XR_SUCCESS && value.isActive)
@@ -369,7 +430,9 @@ static mercs_vr_input poll_input(mercs_xr_game *xr)
     }
     if (!xr->armed) {
         bool neutral = next.move_x == 0 && next.move_y == 0 && next.aim_x == 0 && next.aim_y == 0;
-        for (int i = 0; i < VR_BUTTON_COUNT; ++i) neutral &= !next.held[i];
+        /* A relaxed grip must not block menu buttons or flight after focus returns. */
+        for (int i = 0; i < VR_BUTTON_COUNT; ++i)
+            if (i != VR_PRECISION && i != VR_STOP) neutral &= !next.held[i];
         xr->armed = neutral;
         return (mercs_vr_input){0};
     }
@@ -413,6 +476,10 @@ bool mercs_xr_blank_eyes(mercs_xr_game *xr)
 
 void mercs_xr_menu(mercs_xr_game *xr, bool active)
 {
+    if (active != xr->menu_active) {
+        xr->wrist.anchored = false;
+        xr->armed = false;
+    }
     if (active && (!xr->menu_active || !xr->menu_anchored)) {
         xr->menu_panel = menu_pose(xr);
         xr->menu_anchored = true;
@@ -551,6 +618,7 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
     for (int i = 0; i < MERCS_XR_EYES; ++i) xr->views[i] = (XrView){.type = XR_TYPE_VIEW};
     if (!checked(xrLocateViews(xr->session, &locate, &state, MERCS_XR_EYES, &count, xr->views), "xrLocateViews")) return -2;
     if (count != MERCS_XR_EYES || ((state.viewStateFlags & valid_poses) != valid_poses && !xr->smoke)) {
+        xr->wrist.anchored = false;
         xr->last_time = 0;
         return end_frame(xr, 0, NULL) ? 0 : -2;
     }
@@ -599,6 +667,22 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
         .smoke = xr->smoke, .frame = xr->submitted
     };
     locate_eyes(xr, frame);
+    if (!xr->menu_active && xr->armed && !xr->smoke && !input.pressed[VR_RECENTER] &&
+        !input.pressed[VR_MENU] && !input.pressed[VR_CENTER] && pilot.mode != PILOT_CLASSIC &&
+        input.held[VR_PRECISION] == (pilot.mode == PILOT_HYBRID)) {
+        XrSpaceLocation aim = {.type = XR_TYPE_SPACE_LOCATION};
+        const XrSpaceLocationFlags flags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                                           XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        bool tracked = xrLocateSpace(xr->pointer_space, xr->local, xr->state.predictedDisplayTime,
+                                     &aim) == XR_SUCCESS && (aim.locationFlags & flags) == flags;
+        XrVector3f v = rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
+        const float deg = 57.2957795f;
+        pilot_motion(&xr->wrist, pilot, input.held[VR_PRECISION], tracked,
+                     atan2f(v.x, -v.z) * deg, atan2f(v.y, hypotf(v.x, v.z)) * deg,
+                     dt, &frame->input.motion_x, &frame->input.motion_y);
+    } else {
+        xr->wrist.anchored = false;
+    }
     menu_pointer(xr, frame);
     return 1;
 }

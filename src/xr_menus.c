@@ -12,7 +12,7 @@ enum { LIST_X = 42, LIST_W = 556, ROW_TOP = 100, ROW_H = 41, ROWS = 8 };
 static const float background[4] = {.025f,.045f,.059f,1}, ink[4] = {.85f,.94f,.87f,1},
                    muted[4] = {.53f,.69f,.66f,1}, accent[4] = {.55f,1,.76f,1},
                    selected[4] = {.09f,.24f,.21f,1}, hover[4] = {.06f,.14f,.14f,1};
-static const char *const pause_rows[] = {"Resume Mission", "Restart Mission", "Mission Select", "Game Options"};
+static const char *const pause_rows[] = {"Resume Mission", "Restart Mission", "Mission Select", "Game Options", "Pilot Controls"};
 static const char *const result_rows[] = {"Replay Mission", "Mission Select"};
 
 static int first_row(const mercs_vr_menu *m)
@@ -131,6 +131,23 @@ mercs_vr_menu_action mercs_vr_menu_input(mercs_vr_menu *m, prj_archive *archive,
     const int hit = pointed_row(in);
     *launch = NULL;
     switch (m->page) {
+    case MERCS_VR_PILOT: {
+        if (back) {
+            m->page = MERCS_VR_PAUSE;
+            m->row = 4;
+            return MERCS_VR_WAIT;
+        }
+        int delta = (int)in->pressed[VR_DOWN] - (int)in->pressed[VR_UP];
+        m->row = (m->row + 6 + delta) % 6;
+        bool pick = click && hit >= 0 && hit < 6;
+        if (pick) m->row = hit;
+        int step = (int)in->pressed[VR_NAV] - (int)in->pressed[VR_PREV_TARGET];
+        if (confirm || pick || (step && m->row != 5)) {
+            pilot_change(&pilot, m->row, step ? step : 1);
+            pilot_save();
+        }
+        return MERCS_VR_WAIT;
+    }
     case MERCS_VR_MISSIONS: {
         if (back && m->can_resume) { mercs_vr_menu_pause(m); break; }
         const int row = first_row(m) + hit;
@@ -153,7 +170,7 @@ mercs_vr_menu_action mercs_vr_menu_input(mercs_vr_menu *m, prj_archive *archive,
     case MERCS_VR_PAUSE:
     case MERCS_VR_RESULT: {
         bool pause = m->page == MERCS_VR_PAUSE;
-        const int n = pause ? 4 : 2;
+        const int n = pause ? 5 : 2;
         m->row = (m->row + n + move) % n;
         if (back && pause) return MERCS_VR_RESUME;
         if (back && !pause) { m->page = MERCS_VR_MISSIONS; break; }
@@ -161,6 +178,7 @@ mercs_vr_menu_action mercs_vr_menu_input(mercs_vr_menu *m, prj_archive *archive,
         else if (!confirm) break;
         if (pause && m->row == 0) return MERCS_VR_RESUME;
         if (pause && m->row == 3) return MERCS_VR_OPTIONS;
+        if (pause && m->row == 4) { m->page = MERCS_VR_PILOT; m->row = 0; return MERCS_VR_WAIT; }
         if (m->row == (pause ? 1 : 0)) {
             *launch = active;
             return MERCS_VR_LAUNCH;
@@ -230,6 +248,20 @@ void mercs_vr_menu_draw(mercs_vr_menu *m, hud *h, const mercs_vr_input *in, cons
         return;
     }
     switch (m->page) {
+    case MERCS_VR_PILOT: {
+        hud_text(h, LIST_X, 25, "Pilot Controls", accent);
+        for (int i = 0; i < 6; ++i) {
+            char label[64];
+            pilot_label(label, sizeof label, i, pilot);
+            draw_row(h, i, label, i == m->row, hit == i);
+        }
+        const char *hint = pilot.mode == PILOT_MOTION ? "Hold Right Grip to Reposition Your Hand" :
+                           pilot.mode == PILOT_HYBRID ? "Hold Right Grip for Motion Aim" : "Stick Aiming";
+        hud_text(h, LIST_X, 376, hint, muted);
+        if (pilot.persistent) hud_text(h, LIST_X, 400, "Left Grip Stops the Throttle", muted);
+        hud_text(h, LIST_X, 439, "D-Pad: Adjust    A: Change    B: Back", muted);
+        break;
+    }
     case MERCS_VR_MISSIONS: {
         hud_text(h, LIST_X, 28, "Mission Select", accent);
         const int first = first_row(m);
@@ -258,7 +290,7 @@ void mercs_vr_menu_draw(mercs_vr_menu *m, hud *h, const mercs_vr_input *in, cons
     case MERCS_VR_RESULT: {
         const bool pause = m->page == MERCS_VR_PAUSE;
         hud_text(h, LIST_X, 28, pause ? "Mission Paused" : m->outcome, accent);
-        for (int i = 0; i < (pause ? 4 : 2); ++i)
+        for (int i = 0; i < (pause ? 5 : 2); ++i)
             draw_row(h, i, pause ? pause_rows[i] : result_rows[i], i == m->row, hit == i);
         if (pause) hud_text(h, LIST_X, 445, "A: Select    B: Resume", muted);
         break;

@@ -27,8 +27,25 @@ Register the launcher as a regular non-Steam VR shortcut using the ARM64 Steam L
 | D-Pad Right / Up | Next nav point / toggle objectives |
 | Right Menu | Open or close the pause menu |
 | Hold Left View | Recenter the seated view |
+| Right Grip | Hold for motion aim in Hybrid, hold to reposition in Motion |
+| Left Grip | Stop in Persistent throttle mode |
+| Left Stick Click | Turn the legs to match the torso |
+| Right Stick Click | Center the torso and level the aim |
+| B | Target the nearest enemy |
+| D-Pad Down | Select the contact under the reticle |
 
-In Mission Select, D-pad up and down moves a row and left and right moves a page. A opens the briefing, then launches it. You can also point at a row or button and pull the right trigger. B or a short View press goes back. The pause panel has Resume Mission, Restart Mission, Mission Select, and Game Options.
+In Mission Select, D-pad up and down moves a row and left and right moves a page. A opens the briefing, then launches it. You can also point at a row or button and pull the right trigger. B or a short View press goes back. The pause panel has Resume Mission, Restart Mission, Mission Select, Game Options and Pilot Controls.
+
+### Pilot Controls
+
+Open Pilot Controls in the pause menu. D-pad up and down choose a row, left and right change it, and B goes back. A or a trigger click on a row advances its value. I share the settings across all three games through SDL's preferences folder, normally `~/.local/share/MechWarrior/Frame/pilot.toml`.
+
+Hybrid starts with stick aiming. Let go of the stick to keep the current angle. Hold the right grip and rotate your wrist for smaller adjustments. Release it to rest your hand. Motion reverses the grip behaviour so you can aim continuously. Classic keeps the original stick behaviour for this port. I set motion sensitivity to 75% and smoothing to 25 ms by default.
+
+Direct throttle follows the stick. Persistent throttle holds speed demand when you let go. To reverse, pull back to zero, release the stick, then pull back again. Left grip cuts throttle, and the mech slows according to its usual handling.
+
+I ran `cc -std=c99 -Isrc tests/test_xr_pilot.c -lm -o /tmp/test-pilot && /tmp/test-pilot` at simulated rates of 60, 90 and 120 Hz. A 20° wrist turn across the angle wrap with an 8° downward tilt requested 15° right and 6° down at each rate. The test also checks grip release, tracking loss, stick centering and the zero throttle detent.
+
 
 ## Menu and restart check
 

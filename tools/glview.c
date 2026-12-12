@@ -189,6 +189,7 @@ static int dbg_keys(void) { static int v = -1; if (v < 0) v = getenv("MERCS_DEBU
 #ifdef MERCS_OPENXR
 static bool g_vr;
 static mercs_vr_frame g_vr_frame;
+static pilot_state g_vr_drive;
 static mercs_vr_menu g_vr_menu;
 static hud *g_vr_canvas;
 static bool g_vr_practice;
@@ -5364,6 +5365,50 @@ static void target_at_reticle(void)
     } else if (thing_targetable(b, NULL)) { g_tgt_sel = -1; g_tgt_thing = b; }
     g_tgt_any = 1;
 }
+
+static void select_contact(int next, int reticle, int reset, int nearest, int friendly)
+{
+    int best = -1, nxt = next;
+    float bd = 1e30f;
+    int had = g_tgt_sel * 65536 + g_tgt_thing;
+    if (reticle) target_at_reticle();   /* keeps the target when nothing may be taken */
+    else if (!reset) g_tgt_any = 0;   /* 0x1001cca0: the cycling keys clear DAT_1024c8b0 */
+    if (reset) { g_tgt_sel = -1; g_tgt_thing = -1; }   /* 0x1001ce80: DAT_1024c8b0 left as it is */
+    else if (reticle) {}
+    else if (nearest) {
+        /* 0x1001db60: walks 0x1001cca0 with 0x40008 (0x1001db40: units and things of alliance 1 -
+         * 0x10019040 / 0x10019060 - by the 0x1001d050 / 0x1001d2d0 rules) one full round from the FIRST
+         * entry (the first call with step 0, then +1; DOS 0x2acf0 the same), keeping the first nearest
+         * (+0xc4, strict <); none, or the nearest beyond 1750 m (a 0x1000 thing): the old selector put
+         * back - the target stays (DOSBox TNJ1SCN1: e with only the neutral Instructor and the resting
+         * Timber Wolf: nothing; t, then e: still the Instructor). So e never cycles: every press takes
+         * the nearest enemy, armed or not (DOSBox ORANSCN1 at Nav Alpha: e the Trainer Maddog / the
+         * unarmed Training Firemoth, whichever is nearer at the press; t cycles Maddog, Kitfox,
+         * Firemoth, Nova) */
+        int wl[512], nw = target_walk(0, 1, wl, 512), k;
+        int n2 = g_actor_count;
+        for (k = 0; k < nw; k++) {
+            float dd = 1e30f;
+            if (wl[k] < n2) unit_targetable(wl[k], 1, &dd); else thing_targetable(wl[k] - n2, &dd);
+            if (dd < bd) { bd = dd; best = wl[k]; }
+        }
+        if (best < 0 || bd > 175000.0f) had = -1;   /* the old selector stays: no change */
+        else if (best < n2) { g_tgt_sel = best; g_tgt_thing = -1; }
+        else { g_tgt_sel = -1; g_tgt_thing = best - n2; }
+    } else {                                                          /* NEXT / PREV_TARGET, TARGET_FRIENDLY */
+        /* 0x1001cca0 (t / r: +1 / -1 with flags 8; f: 0x1001db20(1), +1 with 0x20008 - the player's side
+         * only, one step, not the nearest - DOSBox TNJ1SCN1: f with no friendly unit: nothing, the target
+         * cleared): the first entry target_walk finds (units by unit_targetable, things by
+         * thing_targetable); none may be taken: no target */
+        int wl[1], fr = friendly;
+        int nw = target_walk(nxt || fr ? 1 : -1, fr ? 0 : -1, wl, 1), n2 = g_actor_count;
+        g_tgt_sel = -1; g_tgt_thing = -1;
+        if (nw > 0) { if (wl[0] < n2) g_tgt_sel = wl[0]; else g_tgt_thing = wl[0] - n2; }
+    }
+    /* one selector (+0xdc): a unit or thing taken - or none left by Ctrl+t / a cycle that found nothing -
+     * replaces a selected nav point (q taking nothing and e finding nothing leave it) */
+    if (reset || (reticle ? g_tgt_sel * 65536 + g_tgt_thing != had : had != -1)) g_nav_sel = -1;
+}
 /* ---- TEST ONLY (tests/sequences): held keys, a machine-readable state dump, timed screenshots, player hits ----
  * MW2_HOLD="t0-t1:key,..."  keys held between autopilot times t0 and t1 (names as MW2_KEYS, + shift+/ctrl+/alt+)
  * MW2_STATE_DUMP="1,2.5,..." or "/0.5"  print "STATE ..." lines at those autopilot times (or every 0.5 s), and at exit;
@@ -6149,7 +6194,13 @@ static void vr_mission_input(void)
         g_sel_weapon = mercs_weapon_next(&g_sim.player_unit, g_sel_weapon, 0, 0);
     if (in->pressed[VR_GROUP])
         g_sel_weapon = mercs_firegroup_next_group(&g_sim.player_unit, g_sel_weapon);
-    if (in->pressed[VR_UP]) g_show_objectives = !g_show_objectives;
+    if (g_sim_ok && g_pl_ok && !g_paused && !g_sim.player_unit.destroyed) {
+        if (in->pressed[VR_UP]) g_show_objectives = !g_show_objectives;
+        if (in->pressed[VR_ALIGN]) g_feet_to_torso = 1;
+        if (in->pressed[VR_CENTER]) g_feet_to_torso = 0;
+        bool nearest = in->pressed[VR_BACK] && in->held[VR_BACK];
+        if (nearest || in->pressed[VR_DOWN]) select_contact(0, !nearest, 0, nearest, 0);
+    }
 }
 
 static void vr_draw_world(glr *r, const glr_view *v, int w, int h)
@@ -6805,46 +6856,8 @@ int main(int argc, char **argv)
                 else if (g_world && A("FIRE_CYCLE_WEAPON_GROUP")) g_fire_group_pending=g_fire_cycle_pending=1;
                 else if (g_world && g_sim_ok && (A("NEXT_TARGET") || A("PREV_TARGET") || A("RESET_TARGETTING") || A("TARGET_NEAREST_ENEMY") ||
                                                  A("TARGET_FRIENDLY") || A("TARGET_AT_RETICLE"))) {
-                    int best = -1, nxt = A("NEXT_TARGET");
-                    float bd = 1e30f;
-                    int had = g_tgt_sel * 65536 + g_tgt_thing;
-                    if (A("TARGET_AT_RETICLE")) target_at_reticle();   /* keeps the target when nothing may be taken */
-                    else if (!A("RESET_TARGETTING")) g_tgt_any = 0;   /* 0x1001cca0: the cycling keys clear DAT_1024c8b0 */
-                    if (A("RESET_TARGETTING")) { g_tgt_sel = -1; g_tgt_thing = -1; }   /* 0x1001ce80: DAT_1024c8b0 left as it is */
-                    else if (A("TARGET_AT_RETICLE")) {}
-                    else if (A("TARGET_NEAREST_ENEMY")) {
-                        /* 0x1001db60: walks 0x1001cca0 with 0x40008 (0x1001db40: units and things of alliance 1 -
-                         * 0x10019040 / 0x10019060 - by the 0x1001d050 / 0x1001d2d0 rules) one full round from the FIRST
-                         * entry (the first call with step 0, then +1; DOS 0x2acf0 the same), keeping the first nearest
-                         * (+0xc4, strict <); none, or the nearest beyond 1750 m (a 0x1000 thing): the old selector put
-                         * back - the target stays (DOSBox TNJ1SCN1: e with only the neutral Instructor and the resting
-                         * Timber Wolf: nothing; t, then e: still the Instructor). So e never cycles: every press takes
-                         * the nearest enemy, armed or not (DOSBox ORANSCN1 at Nav Alpha: e the Trainer Maddog / the
-                         * unarmed Training Firemoth, whichever is nearer at the press; t cycles Maddog, Kitfox,
-                         * Firemoth, Nova) */
-                        int wl[512], nw = target_walk(0, 1, wl, 512), k;
-                        int n2 = g_actor_count;
-                        for (k = 0; k < nw; k++) {
-                            float dd = 1e30f;
-                            if (wl[k] < n2) unit_targetable(wl[k], 1, &dd); else thing_targetable(wl[k] - n2, &dd);
-                            if (dd < bd) { bd = dd; best = wl[k]; }
-                        }
-                        if (best < 0 || bd > 175000.0f) had = -1;   /* the old selector stays: no change */
-                        else if (best < n2) { g_tgt_sel = best; g_tgt_thing = -1; }
-                        else { g_tgt_sel = -1; g_tgt_thing = best - n2; }
-                    } else {                                                          /* NEXT / PREV_TARGET, TARGET_FRIENDLY */
-                        /* 0x1001cca0 (t / r: +1 / -1 with flags 8; f: 0x1001db20(1), +1 with 0x20008 - the player's side
-                         * only, one step, not the nearest - DOSBox TNJ1SCN1: f with no friendly unit: nothing, the target
-                         * cleared): the first entry target_walk finds (units by unit_targetable, things by
-                         * thing_targetable); none may be taken: no target */
-                        int wl[1], fr = A("TARGET_FRIENDLY");
-                        int nw = target_walk(nxt || fr ? 1 : -1, fr ? 0 : -1, wl, 1), n2 = g_actor_count;
-                        g_tgt_sel = -1; g_tgt_thing = -1;
-                        if (nw > 0) { if (wl[0] < n2) g_tgt_sel = wl[0]; else g_tgt_thing = wl[0] - n2; }
-                    }
-                    /* one selector (+0xdc): a unit or thing taken - or none left by Ctrl+t / a cycle that found nothing -
-                     * replaces a selected nav point (q taking nothing and e finding nothing leave it) */
-                    if (A("RESET_TARGETTING") || (A("TARGET_AT_RETICLE") ? g_tgt_sel * 65536 + g_tgt_thing != had : had != -1)) g_nav_sel = -1;
+                    select_contact(A("NEXT_TARGET"), A("TARGET_AT_RETICLE"), A("RESET_TARGETTING"),
+                                   A("TARGET_NEAREST_ENEMY"), A("TARGET_FRIENDLY"));
                 }
                 else if (g_world && g_sim_ok && (A("NEXT_NAVPOINT") || A("PREV_NAVPOINT")) && g_sim.nav_count > 0) {
                     /* nothing selected yet (the player's selector +0xdc = 0x1000 at the mission load, 0x100235e0
@@ -7259,12 +7272,9 @@ int main(int argc, char **argv)
                     if (fabsf(g_pitch - g_pitch_srv) > 1e-4f) g_pitch_dem = g_pitch;
 #ifdef MERCS_OPENXR
                     if (g_vr && !controls_paused) {
-                        g_throttle = g_vr_frame.input.move_y;
+                        g_throttle = pilot_throttle(&g_vr_drive, pilot.persistent, g_throttle,
+                            g_vr_frame.input.move_y, g_vr_frame.input.held[VR_STOP], dt);
                         g_reverse = g_throttle < 0.0f;
-                        g_twist_dem = SDL_clamp(g_twist_dem + 90.0f * dt * g_vr_frame.input.aim_x,
-                                                -g_twist_limit, g_twist_limit);
-                        g_pitch_dem = SDL_clamp(g_pitch_dem + 60.0f * dt * g_vr_frame.input.aim_y,
-                                                -60.0f, 60.0f);
                     }
 #endif
                     const float previous_twist = g_twist_dem, previous_pitch = g_pitch_dem;
@@ -7302,6 +7312,18 @@ int main(int argc, char **argv)
                         a = g_im_ok ? im_axis(&g_im, "throttle", ks, 1, &pr) : 0;
                         if (pr == 2 && g_im_dev.joy) { if (a != last_jth) { sth.val = a; cth = 1; } last_jth = a; }
                     }
+#ifdef MERCS_OPENXR
+                    if (g_vr && !g_mm_depth && !g_paused && g_vr_frame.focused) {
+                        const mercs_vr_input *stick = &g_vr_frame.input;
+                        sp.val = g_twist_dem / 90.f;
+                        st.val = -g_pitch_dem / 60.f;
+                        pilot_aim(pilot, false, stick->pressed[VR_CENTER],
+                                  stick->aim_x, stick->aim_y, stick->motion_x, stick->motion_y,
+                                  dt, &sp.val, &st.val);
+                        sp.vel = st.vel = 0;
+                        cp = ct = 1;
+                    }
+#endif
                     if (cp) { sp.val = sp.val > 1 ? 1 : sp.val < -1 ? -1 : sp.val; g_twist_dem = sp.val * 90.0f; }   /* limits: below */
                     if (ct) { st.val = st.val > 1 ? 1 : st.val < -1 ? -1 : st.val; g_pitch_dem = -st.val * 60.0f; }   /* g_pitch: up positive */
                     if(g_im_novice) {
