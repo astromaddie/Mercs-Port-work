@@ -64,7 +64,13 @@ Run `cc -std=c99 -Isrc tests/test_xr_console.c -lm -o /tmp/test-console && /tmp/
 
 On Frame, I tested BET1SCN1 with scripted controller poses and inputs. All 15 pointer clicks and one direct press registered. The run covered opening and closing the map, switching groups and entering and leaving Zoom. The runtime accepted five layers and six with Zoom. Physical reach, vibration and readability still need a wear test.
 
-During this short run, the satellite map usually requested 16.7 to 25 ms per frame. The cockpit returned to 8.3 ms after closing the map.
+### Satellite map timing
+
+The DOS satellite map now uses the cockpit's hardware clipping path in the OpenXR build. The overhead camera still uses the original orthographic projection and map palette. This avoids expanding each triangle into six vertices for software clipping.
+
+I ran the cockpit timing check below with `MERCS_RADARMODE=2` through Steam at 120 Hz. OpenXR reported 2064 × 2064 per eye and the map stayed at 1024 × 768. From seconds 3 to 11, BET1SCN1 went from 40.00 to 120.00 fps. MED1SCN1 also ran at 120.00 fps. The 95th percentile for submission work was 2.50 ms in BET1SCN1 and 2.00 ms in MED1SCN1.
+
+For a separate check I used the cockpit buttons in BET1SCN1 to open the map, zoom in twice, zoom out, close it, then open and close it again. The scripted run averaged 119.50 fps. I saw four 16.7 ms intervals back in the cockpit and none while the map was open.
 
 ## Menu and restart check
 
@@ -72,7 +78,7 @@ Launch the retail DOS build with `--vr-missions`. Open the first briefing and la
 
 ## Stereo render path
 
-The Linux stereo shaders use hardware near-plane clipping. The desktop and flat-panel paths keep the original DOS span renderer. Regenerate the stereo SPIR-V with `python3 scripts/gen_shaders.py --xr-vulkan`.
+The Linux stereo shaders use hardware near-plane clipping. The desktop build keeps the original DOS span renderer. Regenerate the stereo SPIR-V with `python3 scripts/gen_shaders.py --xr-vulkan`.
 
 On the Frame at 1728 Ã— 1728 and 72 Hz, a native OpenXR menu check completed mission launch, restart, and mission switching in one session. The steady BET1SCN1 run submitted 62 stereo frames over 12.11 seconds. A hardware-clipping prototype submitted 103 over 12.32 seconds at the same size. The capture comparison for the stereo shader split matched all 160,000 pixels per eye on the desktop smoke scene.
 

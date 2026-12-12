@@ -181,7 +181,11 @@ static void glr_draw_arrays(glr *r, int first, int count)
 {
     int program = r->D.u_horizon || r->D.u_shadow < 0 ? RB_PROG_WORLD : r->prog;
 #ifdef MERCS_OPENXR
-    if (program == RB_PROG_WORLD_DOS && r->F.u_dos == 2) {
+    /* The orthographic map uses the same projection matrix and palette with
+     * hardware clipping. Skip the six-vertex DOS near-plane expansion here
+     * as in the cockpit, leaving wireframe and perspective cameras alone. */
+    const int map = r->F.u_dos == 1 && r->F.u_satellite && r->F.u_dos_ortho > 0;
+    if (program == RB_PROG_WORLD_DOS && (r->F.u_dos == 2 || map)) {
         program = r->F.u_dos_texture_linear ? RB_PROG_WORLD_DOS_XR : RB_PROG_WORLD_DOS_XR_NEAREST;
     }
 #endif
