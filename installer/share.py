@@ -8,6 +8,21 @@ import sys
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 
 
+def engine_revision(repo, game):
+    """Keep the engine pin separate from installer-only releases."""
+    if game == 'Mercs':
+        return subprocess.check_output([
+            'git', '-C', repo, 'log', '-1', '--format=%H', '--',
+            'Makefile', 'src', 'scripts', 'tools', 'shaders', 'third_party'
+        ], text=True).strip()
+    patch = sorted(repo.glob('*.patch'))[-1]
+    with patch.open('rb') as stream:
+        match = re.match(rb'From ([0-9a-f]{40}) ', stream.readline())
+    if not match:
+        raise ValueError(f'No engine revision in {patch.name}')
+    return match[1].decode()
+
+
 def share(pyz, source):
     repo = Path(__file__).resolve().parents[1]
     revision = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
@@ -17,6 +32,10 @@ def share(pyz, source):
         game = meta['game']
         title = meta['title']
         exe = {'MW2': 'mw2-frame-vr', 'GBL': 'gbl-frame-vr', 'Mercs': 'mercs-vr'}[game]
+        # Use the compiler recorded in the ARM64 program, including on packaging hosts
+        # which don't have the cross compiler installed.
+        program = app.read('app/' + exe)
+        compiler = re.search(rb'GCC: [^\x00\n]*? (\d+\.\d+\.\d+)\x00', program)
         allowed = {exe, 'libSDL3.so.0', 'libopenxr_loader.so.1', 'launch_frame_vr.sh',
                    'LICENSE-SDL.txt', 'LICENSE-OpenXR.txt', 'LICENSE-jsoncpp.txt', 'THIRD_PARTY.md'}
         if game == 'MW2':
@@ -114,7 +133,9 @@ instructions in the repository. The installer never needs your Steam password.
     info = dict(title=title, revision=revision, source=url, target='aarch64-linux-gnu',
                 openxr='f2448a8797c85814aa892efc1ab8707900fbcc78',
                 sdl='4578269dbafef4b8bad41f42297d8516e5d1b223',
-                gcc=subprocess.check_output(['aarch64-linux-gnu-gcc', '-dumpfullversion'], text=True).strip(),
+                engine_revision=engine_revision(repo, game),
+                executable_sha256=sha256(program).hexdigest(),
+                gcc=compiler[1].decode() if compiler else None,
                 sha256=hashes)
     files['BUILD-METADATA.json'] = (json.dumps(info, indent=2) + '\n').encode()
     output = pyz.with_name(name + '.zip')
@@ -123,6 +144,8 @@ instructions in the repository. The installer never needs your Steam password.
             item = ZipInfo(name + '/' + key)
             item.external_attr = (0o100755 if key.endswith('.sh') else 0o100644) << 16
             z.writestr(item, data, compress_type=ZIP_DEFLATED)
+    checksum = sha256(output.read_bytes()).hexdigest()
+    output.with_name('SHA256SUMS').write_bytes(f'{checksum}  {output.name}\n'.encode())
     print('Built', output.name)
 
 
