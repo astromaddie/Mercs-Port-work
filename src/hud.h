@@ -56,6 +56,9 @@ float hud_px_x(const hud *h, float px);
 float hud_px_y(const hud *h, float px);
 void hud_end(hud *h);
 /* Draw sprite with its hotspot at (x, y); tint multiplies the colour (1,1,1,1 = as is). */
+#ifdef MERCS_OPENXR
+void hud_sight(hud *h, const hud_sprite *s, const float xy[4][2], int width, int height);
+#endif
 void hud_draw(hud *h, const hud_sprite *s, float x, float y, const float tint[4]);
 /* As hud_draw, k times the size (whole multiple: stays pixel-exact). */
 void hud_draw_scaled(hud *h, const hud_sprite *s, float x, float y, int k);

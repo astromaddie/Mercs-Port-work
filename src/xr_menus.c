@@ -12,7 +12,7 @@ enum { LIST_X = 42, LIST_W = 556, ROW_TOP = 100, ROW_H = 41, ROWS = 8 };
 static const float background[4] = {.025f,.045f,.059f,1}, ink[4] = {.85f,.94f,.87f,1},
                    muted[4] = {.53f,.69f,.66f,1}, accent[4] = {.55f,1,.76f,1},
                    selected[4] = {.09f,.24f,.21f,1}, hover[4] = {.06f,.14f,.14f,1};
-static const char *const pause_rows[] = {"Resume Mission", "Restart Mission", "Mission Select", "Game Options", "Pilot Controls"};
+static const char *const pause_rows[] = {"Resume Mission", "Restart Mission", "End Mission / Mission Select", "Game Options", "Pilot Controls"};
 static const char *const result_rows[] = {"Replay Mission", "Mission Select"};
 
 static int first_row(const mercs_vr_menu *m)

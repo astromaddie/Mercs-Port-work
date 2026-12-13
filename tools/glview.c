@@ -6063,6 +6063,57 @@ void mercs_sim_take_generated(prj_record *records,size_t count)
 }
 
 #ifdef MERCS_OPENXR
+#include "xr_sight.h"
+
+/* The sim owns the bearing and range. The pilot can move independently
+ * of that line. Draw in the world images before the cockpit covers them. */
+static void vr_sight(const hud_sprite *sprite, const glr_view *view, int w, int h)
+{
+    if (!sprite->tex || g_mm_depth || g_paused || g_sim.over || g_sim.player_unit.destroyed) return;
+    const xr_sight s = xr_sight_make(g_sim.player_aim_yaw - view->look_yaw,
+                                     g_sim.player_aim_pitch, g_sim.player_sight_cm, con_live.zoom);
+    const float span = (float)(sprite->w > sprite->h ? sprite->w : sprite->h);
+    if (span < 1) return;
+    for (int i=0; i<2; ++i) {
+        const mercs_vr_eye *eye = &g_vr_frame.eyes[i];
+        float corners[4][2];
+        int valid = 1;
+        for (int j=0; j<4; ++j) {
+            const float x = (sprite->left + (j & 1 ? sprite->w : 0)) / span;
+            const float y = -(sprite->top + (j & 2 ? sprite->h : 0)) / span;
+            valid &= xr_sight_project(&s, eye->pos, eye->quat, eye->tangents, x, y, corners[j]);
+        }
+        if (!valid) continue;
+        if (i == 0 && con_live.zoom)
+            xr_sight_project(&s, eye->pos, eye->quat, eye->tangents, 0, 0, con_live.zoom_center);
+        rb_xr_target(i, eye->width, eye->height);
+        rb_viewport(0, 0, eye->width, eye->height);
+        hud_sight(g_hud, sprite, corners, eye->width, eye->height);
+        if (g_vr_frame.smoke && g_vr_frame.elapsed > 9.5f && getenv("XR_SIGHT_CAPTURE")) {
+            static int captured[2];
+            if (!captured[i]) {
+                captured[i] = 1;
+                unsigned char pixels[192][192*3];
+                float center[2];
+                if (xr_sight_project(&s,eye->pos,eye->quat,eye->tangents,0,0,center)) {
+                    const int x=(int)((center[0]+1)*.5f*eye->width);
+                    const int y=(int)((center[1]+1)*.5f*eye->height);
+                    rb_read_rgb(x-96,y-96,192,192,pixels[0]);
+                    FILE *file=fopen(i ? "sight-r.ppm" : "sight-l.ppm","wb");
+                    if (file) {
+                        fprintf(file,"P6\n192 192\n255\n");
+                        for (int row=191; row>=0; --row) fwrite(pixels[row],1,192*3,file);
+                        fclose(file);
+                    }
+                    fprintf(stderr,"[openxr] sight %d at %d %d range %.2fm\n",i,x,y,g_sim.player_sight_cm*.01f);
+                }
+            }
+        }
+    }
+    rb_target(0);
+    rb_viewport(0, 0, w, h);
+}
+
 static glr_vr_camera vr_camera(const mercs_vr_eye *eye, const float anchor[3], float heading)
 {
     const float x = eye->quat[0], y = eye->quat[1], z = eye->quat[2], w = eye->quat[3];
@@ -9314,6 +9365,10 @@ int main(int argc, char **argv)
                 /* only from the cockpit camera: the HUD pass (0x1001e5f2 -> 0x10022230) draws it while DAT_1024e674 is set,
                  * which only mode 0 sets (0x1002e750); the external orbit, ordnance and ejection cameras clear it
                  * (0x1002dca5). DOSBox YELLSCN1 'c': the HUD without the reticle */
+#ifdef MERCS_OPENXR
+                if (g_vr && g_camode == 0 && !g_satmap) vr_sight(rs, &v, w, h);
+                else
+#endif
                 if (g_camode == 0 && !g_satmap) {   /* (DOSBox BET1 F3: no reticle over the satellite map) */
                     /* Mercs DOS 0x346b0 / retail Windows 0x10034b8e projects
                      * the current aim ray at unit +0xa0 convergence distance.

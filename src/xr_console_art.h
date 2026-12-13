@@ -173,9 +173,9 @@ static void con_draw(con_canvas a, int panel, const con_picture *pic)
         con_text(a,257,166,2,str,C_GREEN);
     } else if (panel==CON_MIDDLE && d->page<0) {
         for (int i=0;i<20;i++)
-            con_fill(a,35+i*16,65,12,24,i*5>=d->heat ? C_FRAME : i<12 ? C_GREEN : i<16 ? C_GOLD : 0xf34b31);
-        snprintf(str,sizeof str,"HEAT %03d   CORE %s",d->heat,d->shutdown?"OFFLINE":d->startup?"STARTUP":"ONLINE");
-        con_text(a,192,98,2,str,d->shutdown ? C_GOLD : C_GREEN);
+            con_fill(a,40+i*9,68,7,18,i*5>=d->heat ? C_FRAME : i<12 ? C_GREEN : i<16 ? C_GOLD : 0xf34b31);
+        snprintf(str,sizeof str,"HEAT %03d %s",d->heat,d->shutdown?"OFFLINE":d->startup?"STARTUP":"ONLINE");
+        con_text(a,129,94,2,str,d->shutdown ? C_GOLD : C_GREEN);
     } else if (panel==CON_MIDDLE && !d->rows) {
         con_text(a,192,143,3,"No wingmates",C_GOLD);
     } else if (panel==CON_RIGHT) {
@@ -199,6 +199,12 @@ static void con_draw(con_canvas a, int panel, const con_picture *pic)
             (k==CON_ZOOM && d->zoom) || (k==CON_OVERRIDE && d->override) || (k==CON_LINK && d->linked) ||
             (k>=CON_GROUP1 && k<=CON_GROUP3 && (int)k-CON_GROUP1==d->group);
         bool hot=pic->hover==k, push=pic->down==k;
+        if (k==CON_MISSION) {
+            con_bevel(a,r,hot?0x976227:0x23594d,push?C_SEAM:C_GREEN,push?C_EDGE:C_SEAM);
+            con_text(a,r.x+r.w/2,r.y+6,2,"Mission",C_WHITE);
+            con_text(a,r.x+r.w/2,r.y+25,2,"Menu",C_WHITE);
+            continue;
+        }
         bool guard=k==CON_OVERRIDE || k==CON_EJECT;
         unsigned base=k==CON_EJECT ? 0xb42d20 : hot ? 0x916630 : lit ? 0x335a51 : 0x53656c;
         const char *label=k==CON_BACK ? "Back" : k>=CON_ROW1 ? d->row[i] : names[k];

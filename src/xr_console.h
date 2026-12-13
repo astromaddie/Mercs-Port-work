@@ -24,7 +24,7 @@ typedef enum {
     CON_STATUS, CON_COMMS, CON_POWER, CON_OVERRIDE, CON_EJECT,
     CON_GROUP1, CON_GROUP2, CON_GROUP3, CON_CYCLE, CON_LINK, CON_ZOOM,
     CON_ROW1, CON_ROW2, CON_ROW3, CON_ROW4, CON_ROW5, CON_ROW6,
-    CON_ROW7, CON_ROW8, CON_ROW9, CON_BACK
+    CON_ROW7, CON_ROW8, CON_ROW9, CON_BACK, CON_MISSION
 } con_action;
 typedef struct { int x, y, w, h; } con_rect;
 enum { CON_FRIEND, CON_FOE, CON_NEUTRAL, CON_WAYPOINT, CON_BLIPS=128 };
@@ -38,6 +38,7 @@ typedef struct {
     int count, contacts;
     bool radar;
     int heading, nav, distance, range, bearing, heat, group, selected, page, rows;
+    float zoom_center[2];  /* left eye clip space */
     bool enabled, map, autopilot, goals, shutdown, linked, override, zoom, startup, status, lit[9];
     char weapon[4][14], row[10][22];
     int number[10];
@@ -79,7 +80,7 @@ typedef struct {
 
 static inline int con_count(int panel, const con_display *d)
 {
-    return panel != CON_MIDDLE ? 6 : d->page < 0 ? 5 : d->rows + 1;
+    return panel == CON_MIDDLE && d->page >= 0 ? d->rows + 1 : 6;
 }
 
 static inline con_rect con_box(int panel, int i, const con_display *d)
@@ -90,6 +91,7 @@ static inline con_rect con_box(int panel, int i, const con_display *d)
         return (con_rect){20 + 174*(i%2), 56 + i/2*45, 170, 41};
     }
     if (panel == CON_MIDDLE) {
+        if (i == 5) return (con_rect){226, 66, 116, 46};
         if (i >= 3) return (con_rect){53+(i-3)*160, 229, 118, 67};
         return (con_rect){40+i*106, 140, 92, 35};
     }
@@ -100,6 +102,7 @@ static inline con_rect con_box(int panel, int i, const con_display *d)
  * moving the target out from under a controller while confirming a hold. */
 static inline float con_surface(con_action key)
 {
+    if (key == CON_MISSION) return .00963f;  /* Systems glass */
     if (key >= CON_ROW1) return .04212f;
     if (key == CON_OVERRIDE || key == CON_EJECT) return .036f;
     return key ? .01845f : 0.f;
@@ -109,6 +112,7 @@ static inline con_action con_key(int panel, int i, const con_display *d)
 {
     if (panel == CON_MIDDLE && d->page >= 0)
         return i == d->rows ? CON_BACK : (con_action)(CON_ROW1 + i);
+    if (panel == CON_MIDDLE && i == 5) return CON_MISSION;
     return (con_action)((panel == CON_LEFT ? CON_OUT : panel == CON_RIGHT ? CON_GROUP1 : CON_STATUS) + i);
 }
 

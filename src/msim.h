@@ -284,6 +284,9 @@ typedef struct {
     int          player_aim_free;  /* 1: with no target the player fires along the aim (the front end; missionsim keeps the nearest enemy) */
     float        player_aim_yaw, player_aim_pitch;
     float        player_eye[3];    /* the aim ray's origin: the player's eye object (unit +0x44, the EYEO node - the camera's), */
+#ifdef MERCS_OPENXR
+    float        player_sight_cm;  /* unfiltered visual range before convergence smoothing */
+#endif
     float        player_conv;      /* the convergence range the player's shots aim at (unit +0xa0; trace only) */
     int          reticle_actor, reticle_bld;   /* the unit the player's aim ray last struck (0x10044810 -> DAT_1025a664, kept
                                                 * while the ray strikes nothing): an actor, or a thing (building); -1 none */

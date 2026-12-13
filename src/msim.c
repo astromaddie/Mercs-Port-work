@@ -5117,6 +5117,9 @@ static void combat_player_fire(msim *s, float ticks)
                  * servos (aim_range_step): with nothing struck the range drifts back toward 50000 (tau 20 s) and the
                  * convergence follows the range with tau 0.2 s */
                 hit = aim_ray(s, -1, from, dir, &best);
+#ifdef MERCS_OPENXR
+                s->player_sight_cm = best;
+#endif
                 best = aim_range_step(s, &s->player_aim, hit, best);
                 s->player_conv = best;
                 to[0] = from[0] + dir[0] * best; to[1] = from[1] + dir[1] * best; to[2] = from[2] + dir[2] * best;

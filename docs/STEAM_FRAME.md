@@ -38,6 +38,10 @@ In Mission Select, D-pad up and down moves a row and left and right moves a page
 
 ### Pilot Controls
 
+To leave a mission, touch **Mission Menu** beside the heat gauge on the centre Systems panel or press Right Menu. Choose **End Mission / Mission Select** to return to the mission list. B resumes play from pause.
+
+The reticle uses the game's aim distance and a separate projection for each eye. It shrinks at long range and when you zoom. The zoom display follows the sight.
+
 Open Pilot Controls in the pause menu. D-pad up and down choose a row, left and right change it, and B goes back. A or a trigger click on a row advances its value. I share the settings across all three games through SDL's preferences folder, normally `~/.local/share/MechWarrior/Frame/pilot.toml`.
 
 Hybrid starts with stick aiming. Let go of the stick to keep the current angle. Hold the right grip and rotate your wrist for smaller adjustments. Release it to rest your hand. Motion reverses the grip behaviour so you can aim continuously. Classic keeps the original stick behaviour for this port. I set motion sensitivity to 75% and smoothing to 25 ms by default.
@@ -55,7 +59,7 @@ For direct touch, bring the right controller toward a key without squeezing the 
 | Panel | Controls |
 | --- | --- |
 | Navigation | Change range, toggle the satellite map, advance to the next nav point, toggle autopilot or show objectives. |
-| Systems | Read heat and power state, open Status or Comms, and choose rows or Back. Hold Power or Override for 0.8 seconds. Hold Eject for 1.5 seconds. Moving off the key cancels a hold. |
+| Systems | Read heat and power state, open Mission Menu, Status or Comms, and choose rows or Back. Hold Power or Override for 0.8 seconds. Hold Eject for 1.5 seconds. Moving off the key cancels a hold. |
 | Fire Control | Cycle selects the next weapon. Group 1, 2 and 3 assign it to a group. Link switches between chain and group fire. Zoom shows a magnified view on the right panel. |
 
 ### Gloves and Radar

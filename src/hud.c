@@ -318,6 +318,33 @@ static void bind_sprite(const hud *h, const hud_sprite *s, float scale)
     rb_tex_filter(s->tex, f, f);
 }
 
+#ifdef MERCS_OPENXR
+/* Projected sprite corners are already in eye clip space. Do not snap
+ * them to panel pixels: doing so quantises the disparity between eyes. */
+void hud_sight(hud *h, const hud_sprite *s, const float xy[4][2], int width, int height)
+{
+    static const int order[6] = {0,1,3,0,3,2};
+    /* A single sample loses one-pixel strokes between eyes as the original
+     * Scale3x art recedes. Cover the centre and four subpixel corners in
+     * one draw. The offsets stay below half a pixel at every resolution. */
+    static const int taps[5][2] = {{0,0},{-1,-1},{1,-1},{-1,1},{1,1}};
+    float vertices[30][4];
+    const float dx=.68f/(float)width, dy=.68f/(float)height;
+    for (int i=0; i<30; ++i) {
+        const int j = order[i%6];
+        vertices[i][0] = xy[j][0] + (float)taps[i/6][0]*dx;
+        vertices[i][1] = xy[j][1] + (float)taps[i/6][1]*dy;
+        vertices[i][2] = (float)(j & 1);
+        vertices[i][3] = (float)(j >> 1);
+    }
+    bind_sprite(h, s, 2.f);
+    h->U.u_textured = 1;
+    h->U.u_smooth = 1;
+    for (int j=0; j<4; ++j) h->U.u_tint[j] = 1;
+    hud_put(h, &vertices[0][0], 30);
+}
+#endif
+
 void hud_draw(hud *h, const hud_sprite *s, float x, float y, const float tint[4])
 {
     static const float one[4] = {1, 1, 1, 1};

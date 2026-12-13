@@ -551,6 +551,10 @@ static void console_input(mercs_xr_game *xr, mercs_vr_frame *frame)
         const XrHapticVibration pulse = {.type=XR_TYPE_HAPTIC_VIBRATION,.duration=18000000,
                                          .frequency=XR_FREQUENCY_UNSPECIFIED,.amplitude=.32f};
         xrApplyHapticFeedback(xr->session,&info,(const XrHapticBaseHeader *)&pulse);
+        if (in->console == CON_MISSION) {
+            in->console = CON_NONE;
+            in->pressed[VR_MENU] = true;
+        }
     }
 }
 
@@ -721,7 +725,8 @@ int mercs_xr_begin(mercs_xr_game *xr, mercs_vr_frame *frame)
     }
     if (xr->smoke) {
         /* Deterministic display poses are available only for the one-shot unattended run. */
-        const float yaw = elapsed >= 8 ? 3.14159265f : elapsed >= 4 ? 1.57079633f : 0.f;
+        /* The instruments come online during the last pose. */
+        const float yaw = getenv("XR_SIGHT_CAPTURE") ? 0.f : elapsed >= 8 ? 3.14159265f : elapsed >= 4 ? 1.57079633f : 0.f;
         const XrQuaternionf orientation = {0, sinf(.5f*yaw), 0, cosf(.5f*yaw)};
         for (int i = 0; i < MERCS_XR_EYES; ++i) {
             xr->views[i].pose = (XrPosef){orientation, rotate(orientation, (XrVector3f){i == 0 ? -.032f : .032f, 0, 0})};

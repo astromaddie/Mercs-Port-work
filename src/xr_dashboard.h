@@ -146,6 +146,8 @@ static bool dash_update(SDL_GPUDevice *gpu, dashboard *d, SDL_GPUCommandBuffer *
                      .hover=s->hit.key,.down=s->active};
     if (s->active && con_delay(s->active)>0)
         pic.progress=(int)fminf(100,100*s->held/con_delay(s->active));
+    /* Zoom reads from the eye directly. Head movement never dirties the panel art. */
+    pic.display.zoom_center[0]=pic.display.zoom_center[1]=0;
     if (d->valid && !memcmp(&pic,&d->previous,sizeof pic)) return true;
     uint32_t *pixels=SDL_MapGPUTransferBuffer(gpu,d->upload,true);
     if (!pixels) return false;
@@ -168,9 +170,12 @@ static void dash_zoom(dashboard *d, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *w
                       int w, int h, const float *f)
 {
     float sx=w/(f[1]-f[0]), sy=h/(f[3]-f[2]);
-    int x=(int)(-sx*f[0]), y=(int)(sy*f[3]);
+    int x=(int)((con_live.zoom_center[0]+1.f)*.5f*w);
+    int y=(int)((1.f-con_live.zoom_center[1])*.5f*h);
     int dx=(int)(sx*.11f), dy=(int)(sy*.052f);
-    if (dx<1 || dy<1 || x<dx || y<dy || x+dx>w || y+dy>h) return;
+    if (dx<1 || dy<1 || 2*dx>w || 2*dy>h) return;
+    x=SDL_clamp(x,dx,w-dx);
+    y=SDL_clamp(y,dy,h-dy);
     const SDL_GPUBlitInfo blit={
         .source={.texture=world,.x=x-dx,.y=y-dy,.w=2*dx,.h=2*dy},
         .destination={.texture=d->atlas,.x=808,.y=63,.w=304,.h=146},

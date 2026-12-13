@@ -85,7 +85,9 @@ static void check_hands(const con_display *d)
             glove_draw g=glove_place(hand,1,glove_cuffs[1],&s,false,.0045f);
             assert(g.visible && g.curl==0);
             con_vec p={g.palm[0][3],g.palm[1][3],g.palm[2][3]};
-            con_vec delta=glove_add(glove_add(p,hand.forward,CON_TIP-.0045f),center,-1);
+            /* The Mission Menu touch area is glass and has no moving cap. */
+            float travel=k==CON_MISSION ? 0.f : .0045f;
+            con_vec delta=glove_add(glove_add(p,hand.forward,CON_TIP-travel),center,-1);
             assert(fabsf(delta.x)+fabsf(delta.y)+fabsf(delta.z)<.00001f);
             for (int j=0;j<3;j++) for (int a=0;a<4;a++) assert(isfinite(g.sleeve[j][a]));
             g=glove_place(hand,1,glove_cuffs[1],&s,true,.0045f);
